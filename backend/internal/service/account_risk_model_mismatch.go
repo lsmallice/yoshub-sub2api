@@ -60,6 +60,7 @@ func (s *AccountRiskService) HandleModelMismatch(ctx context.Context, groupID in
 	}
 	recorded := false
 	err := s.store.Update(ctx, func(state *AccountRiskState, stop AccountRiskScheduling) error {
+		stop = s.fallbackBeforeRiskStop(ctx, state, stop, now)
 		r := state.Rules[groupID]
 		if r == nil || !riskModelMismatchEnabled(r.Config) {
 			return nil

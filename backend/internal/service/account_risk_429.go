@@ -130,6 +130,7 @@ func (s *AccountRiskService) handleRiskBurst(ctx context.Context, account *Accou
 		}
 		var applied bool
 		err = s.store.Update(ctx, func(currentState *AccountRiskState, scheduling AccountRiskScheduling) error {
+			scheduling = s.fallbackBeforeRiskStop(ctx, currentState, scheduling, now)
 			currentRule := currentState.Rules[id]
 			if currentRule == nil || currentRule.Revision != r.Revision || riskBurstEpoch(currentRule, account.ID, reduce) != epoch {
 				return nil

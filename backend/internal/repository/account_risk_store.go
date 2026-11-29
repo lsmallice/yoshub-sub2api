@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/service"
@@ -155,6 +156,7 @@ func (s *accountRiskStore) Update(ctx context.Context, fn func(*service.AccountR
 	probesBefore, _ := json.Marshal(state.ActiveProbes)
 	pausesBefore, _ := json.Marshal(state.CapacityPauses)
 	changed := []int64{}
+	var activatedFallbacks []*service.Account
 	setAPIFallback := func(groupID int64, a *service.Account, token string, enabled bool) (bool, error) {
 		// Ownership, the scheduling switch and scheduler invalidation commit
 		// together. CAS rejects concurrent admin, credential or policy changes.
@@ -186,6 +188,9 @@ func (s *accountRiskStore) Update(ctx context.Context, fn func(*service.AccountR
 			return false, err
 		}
 		changed = append(changed, a.ID)
+		if enabled {
+			activatedFallbacks = append(activatedFallbacks, a)
+		}
 		return true, nil
 	}
 	reduceConcurrency := func(groupID int64, a *service.Account, limit int) (bool, error) {
@@ -356,6 +361,17 @@ func (s *accountRiskStore) Update(ctx context.Context, fn func(*service.AccountR
 	if s.accounts != nil && len(changed) > 0 {
 		syncCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
 		defer cancel()
+		// Disabled API accounts are absent from bucket membership. Invalidate
+		// those snapshots before publishing stopped-account records, so readers
+		// reload the committed pool instead of filtering an old pool down to zero.
+		if invalidator, ok := s.accounts.schedulerCache.(interface {
+			InvalidateAccountBuckets(context.Context, []*service.Account) error
+		}); ok && len(activatedFallbacks) > 0 {
+			if err := invalidator.InvalidateAccountBuckets(syncCtx, activatedFallbacks); err != nil {
+				slog.Warn("risk fallback scheduler refresh failed; outbox will retry", "error", err)
+				return nil // Keep cache publication together through the durable outbox.
+			}
+		}
 		s.accounts.syncSchedulerAccountSnapshots(syncCtx, changed)
 	}
 	return nil

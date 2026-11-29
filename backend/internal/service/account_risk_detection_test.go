@@ -21,15 +21,16 @@ import (
 )
 
 type riskTestStore struct {
-	mu        sync.Mutex
-	state     *AccountRiskState
-	stopped   []int64
-	resumed   []int64
-	accounts  *riskTestAccounts
-	fail      bool
-	busy      int
-	incidents map[[2]int64]test401Incident
-	cas       bool
+	mu           sync.Mutex
+	state        *AccountRiskState
+	stopped      []int64
+	resumed      []int64
+	accounts     *riskTestAccounts
+	fail         bool
+	busy         int
+	incidents    map[[2]int64]test401Incident
+	cas          bool
+	beforeChange func(string, int64)
 }
 
 func (s *riskTestStore) Lookup401AlertTarget(ctx context.Context, sourceID, ownerID int64) (Account401AlertTarget, error) {
@@ -78,6 +79,9 @@ func (s *riskTestStore) Update(_ context.Context, fn func(*AccountRiskState, Acc
 		if !s.cas {
 			return false, nil
 		}
+		if s.beforeChange != nil {
+			s.beforeChange("stop", a.ID)
+		}
 		s.stopped = append(s.stopped, a.ID)
 		delete(s.state.CapacityPauses, a.ID)
 		for i := range s.accounts.pool {
@@ -97,6 +101,9 @@ func (s *riskTestStore) Update(_ context.Context, fn func(*AccountRiskState, Acc
 		for i := range s.accounts.pool {
 			current := &s.accounts.pool[i]
 			if current.ID == a.ID && current.Schedulable {
+				if s.beforeChange != nil {
+					s.beforeChange("pause", a.ID)
+				}
 				current.Schedulable = false
 				current.Extra = maps.Clone(current.Extra)
 				if current.Extra == nil {
@@ -133,6 +140,9 @@ func (s *riskTestStore) Update(_ context.Context, fn func(*AccountRiskState, Acc
 			current := &s.accounts.pool[i]
 			if !s.cas || current.ID != a.ID || !current.IsActive() {
 				continue
+			}
+			if s.beforeChange != nil {
+				s.beforeChange("401", a.ID)
 			}
 			if until == nil {
 				current.Status, current.Schedulable, current.ErrorMessage = StatusError, false, reason
@@ -173,6 +183,9 @@ func (s *riskTestStore) Update(_ context.Context, fn func(*AccountRiskState, Acc
 				current.Extra = map[string]any{}
 			}
 			current.Schedulable = enabled
+			if s.beforeChange != nil && enabled {
+				s.beforeChange("fallback", a.ID)
+			}
 			if enabled {
 				current.Extra[AccountRiskAPIFallbackExtraKey] = token
 			} else {

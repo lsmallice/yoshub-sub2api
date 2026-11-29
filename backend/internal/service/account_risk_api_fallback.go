@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"maps"
 	"slices"
 	"time"
 
@@ -11,6 +12,8 @@ import (
 )
 
 const AccountRiskAPIFallbackExtraKey = "yoshub_risk_api_fallback"
+
+var ErrAccountRiskFallbackUnavailable = errors.New("API 兜底账号暂不可用，暂缓封控停调")
 
 type AccountRiskAPIFallbackConfig struct {
 	Enabled   bool  `json:"enabled"`
@@ -170,32 +173,9 @@ func (s *AccountRiskService) reconcileAPIFallbacks(ctx context.Context, now time
 					}
 					continue
 				}
-				result := "unavailable"
-				if owned && (!a.Schedulable || a.Extra[AccountRiskAPIFallbackExtraKey] != lease.Token) {
-					lease.Paused = true
-					state.APIFallbackLeases[id] = lease
-				}
-				candidate := *a
-				candidate.Schedulable = true
-				switch {
-				case owned && lease.Paused:
-					result = "paused"
-				case !candidate.isSchedulableAt(now) || EvaluateAccountSchedulingThreshold(&candidate, nil, now).ShouldPause || AccountHasRiskCapacityPause(a):
-				case !owned && a.Schedulable:
-					result = "manual"
-				case owned:
-					result = "active"
-				default:
-					token := uuid.NewString()
-					changed, err := scheduling.SetAPIFallback(neededBy, a, token, true)
-					if err != nil {
-						return err
-					}
-					if !changed {
-						return ErrAccountRiskConflict
-					}
-					state.APIFallbackLeases[id] = AccountRiskAPIFallbackLease{Token: token}
-					result = "active"
+				result, err := activateRiskAPIFallback(state, scheduling, a, neededBy, now)
+				if err != nil {
+					return err
 				}
 				for groupID, status := range statuses {
 					if status.AccountID == id && status.State != "disabled" && slices.Contains(a.GroupIDs, groupID) {
@@ -209,4 +189,124 @@ func (s *AccountRiskService) reconcileAPIFallbacks(ctx context.Context, now time
 		}
 		return nil
 	})
+}
+
+func activateRiskAPIFallback(state *AccountRiskState, scheduling AccountRiskScheduling, a *Account, groupID int64, now time.Time) (string, error) {
+	if !riskAPIAccount(a) || !slices.Contains(a.GroupIDs, groupID) {
+		return "unavailable", nil
+	}
+	lease, owned := state.APIFallbackLeases[a.ID]
+	if owned && (!a.Schedulable || a.Extra[AccountRiskAPIFallbackExtraKey] != lease.Token) {
+		lease.Paused = true
+		state.APIFallbackLeases[a.ID] = lease
+	}
+	candidate := *a
+	candidate.Schedulable = true
+	switch {
+	case owned && lease.Paused:
+		return "paused", nil
+	case !candidate.isSchedulableAt(now) || EvaluateAccountSchedulingThreshold(&candidate, nil, now).ShouldPause || AccountHasRiskCapacityPause(a):
+		return "unavailable", nil
+	case !owned && a.Schedulable:
+		return "manual", nil
+	case owned:
+		return "active", nil
+	}
+	token := uuid.NewString()
+	changed, err := scheduling.SetAPIFallback(groupID, a, token, true)
+	if err != nil {
+		return "unavailable", err
+	}
+	if !changed {
+		return "unavailable", ErrAccountRiskConflict
+	}
+	if state.APIFallbackLeases == nil {
+		state.APIFallbackLeases = map[int64]AccountRiskAPIFallbackLease{}
+	}
+	state.APIFallbackLeases[a.ID] = AccountRiskAPIFallbackLease{Token: token}
+	// Reuse the uncommitted activation when several groups share this fallback.
+	a.Schedulable = true
+	a.Extra = maps.Clone(a.Extra)
+	if a.Extra == nil {
+		a.Extra = map[string]any{}
+	}
+	a.Extra[AccountRiskAPIFallbackExtraKey] = token
+	return "active", nil
+}
+
+// Wrap only operations that remove an account from scheduling. The same risk
+// transaction enables the fallback first; its lock also serializes the periodic
+// recovery loop. Keep prior stops here because repository reads cannot see this
+// transaction's uncommitted account changes.
+func (s *AccountRiskService) fallbackBeforeRiskStop(ctx context.Context, state *AccountRiskState, tx AccountRiskScheduling, now time.Time) AccountRiskScheduling {
+	excluded := map[int64]bool{}
+	fallbacks := map[int64]*Account{}
+	before := func(a *Account, change func() (bool, error)) (bool, error) {
+		if a == nil || !a.IsOpenAIOAuth() || a.IsShadow() {
+			return change()
+		}
+		previous := excluded[a.ID]
+		excluded[a.ID] = true
+		applied := false
+		defer func() {
+			if !applied && !previous {
+				delete(excluded, a.ID)
+			}
+		}()
+		for _, groupID := range a.GroupIDs {
+			rule := state.Rules[groupID]
+			if rule == nil || !rule.Config.Enabled || rule.Config.APIFallback == nil || !rule.Config.APIFallback.Enabled {
+				continue
+			}
+			group, err := s.groups.GetByID(ctx, groupID)
+			if err != nil {
+				return false, err
+			}
+			if group == nil || group.Platform != PlatformOpenAI || group.Status != StatusActive {
+				continue
+			}
+			pool, err := s.accounts.ListByGroup(ctx, groupID)
+			if err != nil {
+				return false, err
+			}
+			status := &AccountRiskAPIFallbackStatus{AccountID: rule.Config.APIFallback.AccountID, State: "standby", CheckedAt: now}
+			for i := range pool {
+				if !excluded[pool[i].ID] && healthyRiskOAuth(&pool[i], groupID, now) {
+					status.Healthy++
+				}
+			}
+			if status.Healthy == 0 {
+				fallback, ok := fallbacks[status.AccountID]
+				if !ok {
+					fallback, err = s.accounts.GetByID(ctx, status.AccountID)
+					if err != nil {
+						return false, err
+					}
+					fallbacks[status.AccountID] = fallback
+				}
+				status.State, err = activateRiskAPIFallback(state, tx, fallback, groupID, now)
+				if err != nil {
+					return false, err
+				}
+				if status.State != "active" && status.State != "manual" {
+					return false, ErrAccountRiskFallbackUnavailable
+				}
+			}
+			rule.APIFallback = status
+		}
+		var err error
+		applied, err = change()
+		return applied, err
+	}
+	wrapped := tx
+	wrapped.Stop = func(groupID int64, a *Account) (bool, error) {
+		return before(a, func() (bool, error) { return tx.Stop(groupID, a) })
+	}
+	wrapped.Pause = func(groupID int64, a *Account, token string) (bool, error) {
+		return before(a, func() (bool, error) { return tx.Pause(groupID, a, token) })
+	}
+	wrapped.ApplyProbe401 = func(groupID int64, source, owner *Account, reason string, until *time.Time) (bool, error) {
+		return before(owner, func() (bool, error) { return tx.ApplyProbe401(groupID, source, owner, reason, until) })
+	}
+	return wrapped
 }

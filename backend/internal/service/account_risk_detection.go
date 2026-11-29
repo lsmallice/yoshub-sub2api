@@ -582,6 +582,7 @@ func (s *AccountRiskService) tick(ctx context.Context, now time.Time) ([]*accoun
 	var scheduled []accountRiskScheduledCandidate
 	newlyPaused := map[int64]Account{}
 	err := s.store.Update(ctx, func(state *AccountRiskState, scheduling AccountRiskScheduling) error {
+		scheduling = s.fallbackBeforeRiskStop(ctx, state, scheduling, now)
 		expireRiskProbes(state, now)
 		ids := make([]int64, 0, len(state.Rules))
 		for id := range state.Rules {
@@ -791,6 +792,7 @@ func (s *AccountRiskService) finishProbe(ctx context.Context, job *accountRiskJo
 		result.auth401.captureAlertTarget(ctx, s.reporter401(), job.account.ID)
 	}
 	err := s.store.Update(ctx, func(state *AccountRiskState, stop AccountRiskScheduling) error {
+		stop = s.fallbackBeforeRiskStop(ctx, state, stop, now)
 		released := releaseRiskProbe(state, job.pending)
 		r := state.Rules[job.pending.GroupID]
 		if r == nil {

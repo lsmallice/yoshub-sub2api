@@ -83,3 +83,58 @@ func TestRiskAPIFallbackSchedulingAndOwnershipCommitTogether(t *testing.T) {
 		})
 	}
 }
+
+func TestRiskAPIFallbackAndStopCommitAtomically(t *testing.T) {
+	for _, failure := range []string{"", "stop", "stop outbox", "state"} {
+		t.Run("failure="+failure, func(t *testing.T) {
+			db, mock, err := sqlmock.New()
+			require.NoError(t, err)
+			defer db.Close()
+			mock.ExpectBegin()
+			mock.ExpectQuery("SELECT pg_try_advisory_xact_lock").WillReturnRows(sqlmock.NewRows([]string{"locked"}).AddRow(true))
+			for _, key := range []string{service.AccountRiskSettingKey, accountRiskCapacityPausesSettingKey, accountRiskActiveProbesSettingKey} {
+				mock.ExpectQuery("SELECT value FROM settings").WithArgs(key).WillReturnRows(sqlmock.NewRows([]string{"value"}))
+			}
+			at := time.Now()
+			mock.ExpectExec("UPDATE accounts SET schedulable=true").WithArgs(int64(99), at, "lease", int64(7)).WillReturnResult(sqlmock.NewResult(0, 1))
+			mock.ExpectExec("INSERT INTO scheduler_outbox").WillReturnResult(sqlmock.NewResult(1, 1))
+			stop := mock.ExpectExec("UPDATE accounts SET schedulable=false").WithArgs(int64(1), at, int64(7))
+			if failure == "stop" {
+				stop.WillReturnError(errors.New("stop failed"))
+			} else {
+				stop.WillReturnResult(sqlmock.NewResult(0, 1))
+				outbox := mock.ExpectExec("INSERT INTO scheduler_outbox")
+				if failure == "stop outbox" {
+					outbox.WillReturnError(errors.New("stop outbox failed"))
+				} else {
+					outbox.WillReturnResult(sqlmock.NewResult(2, 1))
+					state := mock.ExpectExec("INSERT INTO settings").WithArgs(service.AccountRiskSettingKey, sqlmock.AnyArg())
+					if failure == "state" {
+						state.WillReturnError(errors.New("state failed"))
+					} else {
+						state.WillReturnResult(sqlmock.NewResult(1, 1))
+					}
+				}
+			}
+			if failure == "" {
+				mock.ExpectCommit()
+			} else {
+				mock.ExpectRollback()
+			}
+			err = NewAccountRiskStore(db, nil).Update(context.Background(), func(state *service.AccountRiskState, scheduling service.AccountRiskScheduling) error {
+				changed, err := scheduling.SetAPIFallback(7, &service.Account{ID: 99, UpdatedAt: at}, "lease", true)
+				require.NoError(t, err)
+				require.True(t, changed)
+				state.APIFallbackLeases = map[int64]service.AccountRiskAPIFallbackLease{99: {Token: "lease"}}
+				_, err = scheduling.Stop(7, &service.Account{ID: 1, UpdatedAt: at})
+				return err
+			})
+			if failure == "" {
+				require.NoError(t, err)
+			} else {
+				require.Error(t, err)
+			}
+			require.NoError(t, mock.ExpectationsWereMet())
+		})
+	}
+}
