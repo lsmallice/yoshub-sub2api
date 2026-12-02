@@ -64,6 +64,8 @@ const maxNegativeEntries = 256
 // Options is supplied by the trusted gateway after account policy and URL validation.
 type Options struct {
 	OnHandshake func(int, http.Header, []byte, error, time.Duration)
+	// Called only for a safe HTTP fallback, after releasing the pool lock.
+	OnFallback  func(FallbackInfo)
 	AllowTarget bool
 	OnDispatch  func()
 	OnEvent     func(payload []byte, controlWithWork bool)
@@ -80,7 +82,7 @@ type poolConfig struct {
 	capacity, perKey                            int
 	adaptive                                    bool
 	perAccount, hardCapacity                    int
-	wait                                        time.Duration
+	wait, coldWait                              time.Duration
 	maxWaiters, accountWaiters, maxWaitingBytes int
 	idle, lifetime, handshake                   time.Duration
 	allowed                                     func(*url.URL) bool
@@ -123,6 +125,7 @@ type connection struct {
 	closeOnce      sync.Once
 }
 type lease struct {
+	admission        FallbackInfo
 	requestBytes     int
 	requireWebSearch bool
 	onEvent          func(payload []byte, controlWithWork bool)
@@ -142,16 +145,20 @@ type frame struct {
 type DialFunc func(context.Context, *websocket.Dialer, string, http.Header) (*websocket.Conn, *http.Response, error)
 
 func NewPool(dial ...DialFunc) *Pool {
-	p := newPool(poolConfig{capacity: 128, perKey: 64, adaptive: true, perAccount: 256, hardCapacity: 4096,
+	return newPool(defaultPoolConfig(dial...))
+}
+
+func defaultPoolConfig(dial ...DialFunc) poolConfig {
+	c := poolConfig{capacity: 128, perKey: 64, adaptive: true, perAccount: 256, hardCapacity: 4096,
 		wait: 2500 * time.Millisecond, maxWaiters: 256, accountWaiters: 32, maxWaitingBytes: 64 << 20, idle: 300 * time.Second,
 		lifetime: 20 * time.Minute, handshake: 5 * time.Second, allowed: productionTarget,
 		dialer: &websocket.Dialer{HandshakeTimeout: 5 * time.Second, EnableCompression: false,
 			ReadBufferSize: 16 << 10, WriteBufferSize: 16 << 10,
-			NetDialContext: upstreamtcp.NewDialer(5 * time.Second).DialContext}})
+			NetDialContext: upstreamtcp.NewDialer(5 * time.Second).DialContext}}
 	if len(dial) > 0 {
-		p.config.dial = dial[0]
+		c.dial = dial[0]
 	}
-	return p
+	return c
 }
 func newPool(c poolConfig) *Pool {
 	configureDialAdmission(&c)
@@ -183,6 +190,7 @@ func (p *Pool) Stats() map[string]any {
 		"identity_capacity": p.config.perKey, "capacity_limit": p.config.hardCapacity,
 		"idle": idle, "waiting": p.waiting, "waiting_bytes": p.waitingBytes,
 		"wait_limit_ms": p.config.wait.Milliseconds(), "wait_limit": p.config.maxWaiters,
+		"cold_wait_limit_ms": p.config.coldWait.Milliseconds(),
 		"wait_account_limit": p.config.accountWaiters, "wait_bytes_limit": p.config.maxWaitingBytes,
 		"request_limit_bytes": maxRequestBytes, "idle_timeout_seconds": p.config.idle.Seconds(),
 		"connection_lifetime_seconds": p.config.lifetime.Seconds()}
@@ -422,7 +430,13 @@ func (p *Pool) Try(req *http.Request, proxyURL, scope string) (*http.Response, b
 	return p.TryWithOptions(req, proxyURL, scope, Options{})
 }
 
-func (p *Pool) TryWithOptions(req *http.Request, proxyURL, scope string, opts Options) (*http.Response, bool, error) {
+func (p *Pool) TryWithOptions(req *http.Request, proxyURL, scope string, opts Options) (response *http.Response, handled bool, err error) {
+	fallback := FallbackInfo{Reason: "ineligible"}
+	defer func() {
+		if !handled && opts.OnFallback != nil {
+			opts.OnFallback(fallback)
+		}
+	}()
 	if p == nil || req == nil || req.Method != http.MethodPost || req.URL == nil ||
 		(!p.config.allowed(req.URL) && !opts.AllowTarget) || req.GetBody == nil {
 		return nil, false, nil
@@ -434,6 +448,7 @@ func (p *Pool) TryWithOptions(req *http.Request, proxyURL, scope string, opts Op
 		return nil, false, nil
 	}
 	if req.ContentLength > maxRequestBytes {
+		fallback.Reason = "request_too_large"
 		p.count("request_too_large")
 		return nil, false, nil
 	}
@@ -444,6 +459,7 @@ func (p *Pool) TryWithOptions(req *http.Request, proxyURL, scope string, opts Op
 	data, readErr := io.ReadAll(io.LimitReader(copyBody, maxRequestBytes+1))
 	_ = copyBody.Close()
 	if len(data) > maxRequestBytes {
+		fallback.Reason = "request_too_large"
 		p.count("request_too_large")
 		return nil, false, nil
 	}
@@ -468,6 +484,7 @@ func (p *Pool) TryWithOptions(req *http.Request, proxyURL, scope string, opts Op
 		return nil, false, nil
 	}
 	if len(message) > maxRequestBytes {
+		fallback.Reason = "request_too_large"
 		p.count("request_too_large")
 		return nil, false, nil
 	}
@@ -477,6 +494,7 @@ func (p *Pool) TryWithOptions(req *http.Request, proxyURL, scope string, opts Op
 		proxy, parseErr := url.Parse(proxyURL)
 		if parseErr != nil || proxy.Hostname() == "" || (proxy.Scheme != "http" && proxy.Scheme != "socks5" && proxy.Scheme != "socks5h") ||
 			proxy.Fragment != "" || proxy.RawQuery != "" || (proxy.Path != "" && proxy.Path != "/") {
+			fallback.Reason = "unsupported_proxy"
 			p.count("unsupported_proxy")
 			return nil, false, nil
 		}
@@ -512,6 +530,7 @@ func (p *Pool) TryWithOptions(req *http.Request, proxyURL, scope string, opts Op
 	l.onFailure = opts.OnFailure
 	l.readTimeout = opts.ReadTimeout
 	c, permit, err = p.acquire(req.Context(), key, capabilityKey, accountKey, reusable, l)
+	fallback = l.admission
 	if err != nil {
 		return nil, true, err
 	}
@@ -567,6 +586,7 @@ func (p *Pool) TryWithOptions(req *http.Request, proxyURL, scope string, opts Op
 				return nil, true, req.Context().Err()
 			}
 			if outcome == "blank_403" {
+				fallback.Reason = "blank_403_fallback"
 				if resp.Body != nil {
 					_ = resp.Body.Close()
 				}
@@ -576,6 +596,7 @@ func (p *Pool) TryWithOptions(req *http.Request, proxyURL, scope string, opts Op
 			if resp != nil && resp.StatusCode != http.StatusSwitchingProtocols {
 				switch resp.StatusCode {
 				case 404, 405, 426, 501:
+					fallback.Reason = "unsupported_handshake"
 					if resp.Body != nil {
 						_ = resp.Body.Close()
 					}
@@ -595,6 +616,7 @@ func (p *Pool) TryWithOptions(req *http.Request, proxyURL, scope string, opts Op
 				_ = resp.Body.Close()
 			}
 			p.count("connect_fallback")
+			fallback.Reason = "connect_fallback"
 			return nil, false, nil
 		}
 		if opts.OnHandshake != nil {
@@ -607,6 +629,7 @@ func (p *Pool) TryWithOptions(req *http.Request, proxyURL, scope string, opts Op
 		p.finishDialLocked(permit, "success", time.Now())
 		p.finishOpeningLocked(key, accountKey)
 		if p.closed {
+			fallback.Reason = "pool_closed"
 			p.mu.Unlock()
 			_ = ws.Close()
 			return nil, false, nil

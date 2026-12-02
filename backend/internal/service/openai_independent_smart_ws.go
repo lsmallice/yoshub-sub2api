@@ -12,9 +12,11 @@ import (
 	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/config"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/logger"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/smartws"
 	"github.com/gin-gonic/gin"
 	"github.com/tidwall/gjson"
+	"go.uber.org/zap"
 )
 
 // SmartWS has a separate physical pool from native WS ingress. Account admission,
@@ -22,7 +24,13 @@ import (
 func (s *OpenAIGatewayService) getIndependentSmartWSPool() *smartws.Pool {
 	s.openaiSmartPoolOnce.Do(func() {
 		if s.openaiSmartPool == nil {
-			s.openaiSmartPool = smartws.NewPool()
+			pool, err := smartws.NewPoolFromEnv()
+			if err != nil {
+				logger.L().Error("smart_ws.pool_config_invalid", zap.Error(err))
+				pool = smartws.NewPool()
+			}
+			s.openaiSmartPool = pool
+			logger.L().Info("smart_ws.pool_config", zap.Any("limits", pool.Stats()))
 		}
 	})
 	return s.openaiSmartPool
@@ -68,6 +76,17 @@ func (s *OpenAIGatewayService) tryIndependentSmartWS(c *gin.Context, req *http.R
 		alert401, _ = cb.(func())
 	}
 	response, handled, err := s.getIndependentSmartWSPool().TryWithOptions(copyReq, proxyURL, scope, smartws.Options{
+		OnFallback: func(info smartws.FallbackInfo) {
+			c.Set("openai_ws_transport_decision", "http")
+			c.Set("openai_ws_transport_reason", "independent_smart_ws_"+info.Reason)
+			c.Set("openai_ws_admission_wait_ms", info.Wait.Milliseconds())
+			logger.FromContext(req.Context()).Info("smart_ws.http_fallback",
+				zap.String("component", "service.independent_smart_ws"),
+				zap.Int64("account_id", account.ID), zap.String("reason", info.Reason),
+				zap.String("wait_reason", info.WaitReason), zap.Int64("admission_wait_ms", info.Wait.Milliseconds()),
+				zap.Bool("cold_identity", info.Cold), zap.String("dispatch_state", "not_sent"),
+				zap.Bool(logger.OpsSystemLogSkipField, true))
+		},
 		OnHandshake: func(status int, h http.Header, body []byte, dialErr error, elapsed time.Duration) {
 			observation.m.handshakes.Add(1)
 			if dialErr != nil {

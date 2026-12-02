@@ -56,9 +56,25 @@ Keepalive and happy-first notifications are control output, not model progress. 
 
 ## Connection bounds
 
-Each lease is serial. Reuse requires matching account, authorization, destination, proxy, protocol/capability/session headers, downstream API key, and execution scope. The identity capacity bucket excludes proxy/session/account aliases so duplicating an upstream credential cannot gain extra capacity. Credentials and header values never appear in SmartWS metrics.
+Each lease is serial. Reuse requires matching account, authorization, destination, proxy, protocol/capability/session headers, downstream API key, and execution scope. The account admission bucket excludes proxy/session/local-account aliases so duplicating an upstream credential cannot gain extra capacity. Credentials and header values never appear in SmartWS metrics.
 
-Limits are process-local. Multiple app replicas each have their own pool; size the aggregate accordingly. The existing account scheduler still governs business concurrency. Configuration uses `gateway.openai_ws.*` or `GATEWAY_OPENAI_WS_*` environment variables:
+Limits are process-local. Multiple app replicas each have their own pool; size the aggregate accordingly, including blue/green overlap. The existing account scheduler still governs business concurrency. The independent HTTP-to-WS pool reads these environment variables at its first initialization:
+
+| Environment variable | Default | CAG override | Accepted range |
+| --- | ---: | ---: | --- |
+| `SMARTWS_MAX_CONNS_PER_IDENTITY` | 64 | 256 | 1-4096 |
+| `SMARTWS_MAX_CONNS_PER_ACCOUNT` | 256 | 512 | 1-8192 |
+| `SMARTWS_MAX_CONNS_GLOBAL` | 4096 | 8192 | 1-65536 |
+| `SMARTWS_WAIT_TIMEOUT_MS` | 2500 | 5000 | 0-30000 |
+| `SMARTWS_COLD_WAIT_TIMEOUT_MS` | 0 | 1000 | 0-5000, at most the normal wait |
+
+Identity <= account <= global is required. Invalid overrides emit `smart_ws.pool_config_invalid` and retain the entire default configuration. `smart_ws.pool_config` and the admin metrics `smart_pool` show effective limits. These limits do not change an account's configured request concurrency.
+
+A ready exact-identity socket or an available new-handshake permit proceeds immediately. A warm busy identity can wait within the normal budget. Cold identities only wait for temporary handshake rate/concurrency congestion or its FIFO queue, with a fixed shorter deadline. Unsupported WS, cold capacity exhaustion and known circuit failures fall back promptly. Recent explicit handshake HTTP errors retain the existing admission/error path. Queue limits remain 256 requests globally, 32 per account and 64 MiB retained messages. New handshakes remain limited to 2 concurrently per upstream account, 0.9/second with burst 2 and 5-60 second backoff. These handshake limits are also per process, not shared across replicas.
+
+Each safe HTTP fallback emits `smart_ws.http_fallback` with request context, account ID, a fixed `reason`, `wait_reason`, `admission_wait_ms`, `cold_identity` and `dispatch_state=not_sent`. It is kept in the normal structured log, excluded from Ops database ingestion, and subject to the existing log sampling. Waiting excludes body preparation, handshake time and model processing. Metrics include `cold_wait_limit_ms`, `cold_wait_started`, `admission_wait_count`, `admission_wait_ms_total` and `admission_wait_ms_max`. No prompt, credential, raw session or proxy URL is logged. A fallback does not replay a dispatched generation.
+
+The separate native WS pool uses `gateway.openai_ws.*` or `GATEWAY_OPENAI_WS_*`. Its connection/queue/handshake settings below do **not** size the independent SmartWS pool:
 
 | Key | Purpose |
 | --- | --- |

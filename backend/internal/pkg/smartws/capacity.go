@@ -24,6 +24,15 @@ type capacityWaiter struct {
 	bytes int
 }
 
+// FallbackInfo contains fixed categories only, never identity or request data.
+// Wait excludes request preparation, the handshake and model processing.
+type FallbackInfo struct {
+	Reason     string
+	WaitReason string
+	Wait       time.Duration
+	Cold       bool
+}
+
 // Keep account admission stable across session headers, token refreshes and
 // proxy changes. Socket affinity still includes the complete original headers,
 // trusted billing scope and proxy; this key never permits cross-identity reuse.
@@ -193,10 +202,26 @@ func (p *Pool) dialDelayLocked(key, reason string, now time.Time) time.Duration 
 func (p *Pool) acquire(ctx context.Context, key, capability, account string, reusable bool, l *lease) (*connection, *dialPermit, error) {
 	var waiter *capacityWaiter
 	var state *accountState
-	deadline := time.Now().Add(p.config.wait)
+	started := time.Now()
+	deadline := started.Add(p.config.wait)
+	var queuedAt time.Time
+	defer func() {
+		if !queuedAt.IsZero() {
+			l.admission.Wait = time.Since(queuedAt)
+			p.mu.Lock()
+			p.counters["admission_wait_count"]++
+			ms := uint64(l.admission.Wait.Milliseconds())
+			p.counters["admission_wait_ms_total"] += ms
+			if ms > p.counters["admission_wait_ms_max"] {
+				p.counters["admission_wait_ms_max"] = ms
+			}
+			p.mu.Unlock()
+		}
+	}()
 	for {
 		p.mu.Lock()
 		if err := ctx.Err(); err != nil {
+			l.admission.Reason = "cancelled"
 			p.removeWaiterLocked(state, waiter)
 			if waiter != nil {
 				p.counters["wait_cancelled"]++
@@ -205,15 +230,25 @@ func (p *Pool) acquire(ctx context.Context, key, capability, account string, reu
 			return nil, nil, err
 		}
 		if p.closed {
+			l.admission.Reason = "pool_closed"
 			p.removeWaiterLocked(state, waiter)
 			p.counters["pool_closed"]++
 			p.mu.Unlock()
 			return nil, nil, nil
 		}
 		now := time.Now()
+		if waiter != nil && !now.Before(deadline) {
+			l.admission.Reason = "wait_timeout"
+			p.removeWaiterLocked(state, waiter)
+			p.counters["wait_timeout"]++
+			p.fallbackCountLocked(l.admission.WaitReason)
+			p.mu.Unlock()
+			return nil, nil, nil
+		}
 		stale := p.expiredIdleLocked(now)
 		state = p.accountLocked(account, now)
 		if state == nil {
+			l.admission.Reason = "account_state_full"
 			p.fallbackCountLocked("account_state_full")
 			p.mu.Unlock()
 			closeDetached(stale)
@@ -239,6 +274,7 @@ func (p *Pool) acquire(ctx context.Context, key, capability, account string, reu
 			}
 		}
 		if found != nil && p.reuseTurnLocked(state, waiter, key) {
+			l.admission.Reason = "reused"
 			found.active = l
 			p.active++
 			p.counters["reused"]++
@@ -296,6 +332,7 @@ func (p *Pool) acquire(ctx context.Context, key, capability, account string, reu
 		if reason == "" {
 			permit, denied := p.admitDialLocked(account, now)
 			if permit != nil {
+				l.admission.Reason = "dial_admitted"
 				// Do not discard reusable sockets merely because a token is unavailable.
 				// Selection, detachment and reservation occur atomically under p.mu.
 				if victim != nil {
@@ -326,18 +363,28 @@ func (p *Pool) acquire(ctx context.Context, key, capability, account string, reu
 		immediate := p.config.wait <= 0 || reason == "unsupported_cached" ||
 			reason == "dial_state_full" ||
 			(reason == "dial_backoff" && now.Add(delay).After(deadline))
-		// A different session/window cannot reuse another identity's sockets.
-		// If there is no matching socket or handshake to wait for, keep the
-		// complete request on the existing transport instead of delaying it
-		// solely to obtain a new WS permit. Exact reuse and immediate permits
-		// were considered above; neither identity nor account budgets change.
+		// Cold identities only wait briefly for temporary handshake congestion.
+		// Their deadline is fixed from the first acquisition, even if a matching
+		// socket appears later. Explicit HTTP rejections retain the existing path.
 		recentHTTPError := p.dials[account] != nil && p.dials[account].httpErrorUntil.After(now)
-		if !immediate && !recentHTTPError && (!reusable || keyCount == 0) {
-			p.counters["cold_identity_fast_fallback"]++
-			immediate = true
+		if !recentHTTPError && (l.admission.Cold || !reusable || keyCount == 0) {
+			l.admission.Cold = true
+			transient := reason == "dial_rate_limited" || reason == "dial_concurrency_limited" || reason == "admission_fairness"
+			if st := p.dials[account]; st != nil && (st.blockedUntil.After(now) || st.failures > 0) {
+				transient = false
+			}
+			if p.config.coldWait <= 0 || !transient {
+				p.counters["cold_identity_fast_fallback"]++
+				immediate = true
+			} else if coldDeadline := started.Add(p.config.coldWait); coldDeadline.Before(deadline) {
+				deadline = coldDeadline
+			}
 		}
+		l.admission.WaitReason = reason
 		if immediate || !now.Before(deadline) {
+			l.admission.Reason = reason
 			if waiter != nil && !now.Before(deadline) {
+				l.admission.Reason = "wait_timeout"
 				p.counters["wait_timeout"]++
 			}
 			p.removeWaiterLocked(state, waiter)
@@ -348,6 +395,7 @@ func (p *Pool) acquire(ctx context.Context, key, capability, account string, reu
 		}
 		if waiter == nil {
 			if p.waiting >= p.config.maxWaiters || len(state.waiters) >= p.config.accountWaiters {
+				l.admission.Reason = "wait_queue_full"
 				p.counters["wait_queue_full"]++
 				p.fallbackCountLocked(reason)
 				p.mu.Unlock()
@@ -355,6 +403,7 @@ func (p *Pool) acquire(ctx context.Context, key, capability, account string, reu
 				return nil, nil, nil
 			}
 			if l.requestBytes > p.config.maxWaitingBytes-p.waitingBytes {
+				l.admission.Reason = "wait_bytes_full"
 				p.counters["wait_bytes_full"]++
 				p.fallbackCountLocked(reason)
 				p.mu.Unlock()
@@ -362,10 +411,14 @@ func (p *Pool) acquire(ctx context.Context, key, capability, account string, reu
 				return nil, nil, nil
 			}
 			waiter = &capacityWaiter{key: key, bytes: l.requestBytes}
+			queuedAt = now
 			state.waiters = append(state.waiters, waiter)
 			p.waiting++
 			p.waitingBytes += l.requestBytes
 			p.counters["wait_started"]++
+			if l.admission.Cold {
+				p.counters["cold_wait_started"]++
+			}
 		}
 		if delay > deadline.Sub(now) {
 			delay = deadline.Sub(now)

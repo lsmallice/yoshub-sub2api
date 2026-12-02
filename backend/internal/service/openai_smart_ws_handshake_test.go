@@ -122,6 +122,12 @@ func TestSmartWSBlank403FallsBackAndBacksOff(t *testing.T) {
 		resp, err := s.doOpenAIHTTPOverWS(c, req, "", account)
 		require.NoError(t, err)
 		require.Equal(t, 200, resp.StatusCode)
+		if i == 0 {
+			require.Equal(t, "independent_smart_ws_blank_403_fallback", c.GetString("openai_ws_transport_reason"))
+		} else {
+			require.Equal(t, "independent_smart_ws_dial_backoff", c.GetString("openai_ws_transport_reason"))
+		}
+		require.EqualValues(t, 0, c.GetInt64("openai_ws_admission_wait_ms"))
 		_ = resp.Body.Close()
 	}
 	require.Equal(t, 2, upstream.callCount)
