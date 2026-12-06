@@ -3208,7 +3208,7 @@
           <label class="input-label mb-0">{{ t('admin.accounts.proxy') }}</label>
           <ProxyAdBanner />
         </div>
-        <ProxySelector v-model="form.proxy_id" v-model:proxy-mode="form.proxy_mode" :proxies="proxies" allow-automatic allow-reserved />
+        <ProxySelector v-model="form.proxy_id" v-model:proxy-mode="form.proxy_mode" :proxies="proxies" allow-automatic allow-reserved @update:proxy-mode="automaticProxyDefault = false" />
         <p v-if="form.proxy_mode === 'ovh_ipv6'" class="input-hint">{{ t(isOAuthFlow ? 'ovhIPv6.oauthTiming' : 'ovhIPv6.allocateOnSave') }}</p>
       </div>
 
@@ -3246,7 +3246,7 @@
         <div>
           <label class="input-label">{{ t('admin.accounts.concurrency') }}</label>
           <input v-model.number="form.concurrency" type="number" min="1" class="input"
-            @input="form.concurrency = Math.max(1, form.concurrency || 1)" />
+            @input="form.concurrency = Math.max(1, form.concurrency || 1); concurrencyEdited = true" />
         </div>
         <div>
           <label class="input-label">{{ t('admin.accounts.loadFactor') }}</label>
@@ -4183,6 +4183,7 @@ import Icon from '@/components/icons/Icon.vue'
 import ProxySelector from '@/components/common/ProxySelector.vue'
 import OpenAIPrivacyControl from '@/components/account/OpenAIPrivacyControl.vue'
 import { accountProxyPayload } from '@/utils/accountProxySelection'
+import { ovhIPv6API } from '@/api/admin/ovhIPv6'
 import ProxyAdBanner from '@/components/common/ProxyAdBanner.vue'
 import GroupSelector from '@/components/common/GroupSelector.vue'
 import ModelWhitelistSelector from '@/components/account/ModelWhitelistSelector.vue'
@@ -4771,7 +4772,7 @@ const openAIEndpointCapabilities = ref<OpenAIEndpointCapability[]>(['chat_comple
 const openaiOAuthProfile = ref<'codex' | 'excel'>('codex')
 const excelBPSOptions = ref(readExcelBPSOptions({ openai_excel_bps: true }))
 watch(openaiOAuthProfile, () => openaiOAuth.resetState())
-const openaiOAuthResponsesWebSocketV2Mode = ref<OpenAIWSMode>(OPENAI_WS_MODE_OFF)
+const openaiOAuthResponsesWebSocketV2Mode = ref<OpenAIWSMode>(OPENAI_WS_MODE_CTX_POOL)
 const openaiAPIKeyResponsesWebSocketV2Mode = ref<OpenAIWSMode>(OPENAI_WS_MODE_OFF)
 const codexCLIOnlyEnabled = ref(false)
 const codexCLIOnlyAppServerEnabled = ref(false)
@@ -5097,6 +5098,23 @@ const form = reactive({
 })
 
 const privacyEnabled = ref(true)
+let proxyDefaultsGeneration = 0
+let automaticProxyDefault = false
+let concurrencyEdited = false
+const applyOpenAICreateProxyDefault = async () => {
+  const generation = ++proxyDefaultsGeneration
+  if (form.platform !== 'openai' || !isOAuthFlow.value || form.proxy_mode || form.proxy_id !== null) return
+  try {
+    const pool = await ovhIPv6API.get()
+    if (generation === proxyDefaultsGeneration && props.show && form.platform === 'openai' && isOAuthFlow.value &&
+      !form.proxy_mode && form.proxy_id === null && pool.configured && pool.enabled) {
+      form.proxy_mode = 'ovh_ipv6'
+      automaticProxyDefault = true
+    }
+  } catch {
+    // Keep the existing selection if the pool status cannot be verified.
+  }
+}
 const accountDeliveryPayload = () => ({
   ...accountProxyPayload(form.proxy_mode, form.proxy_id),
   ...(form.platform === 'openai' && isOAuthFlow.value ? { privacy_enabled: privacyEnabled.value } : {})
@@ -5150,6 +5168,7 @@ watch(
   () => props.show,
   (newVal) => {
     if (newVal) {
+      void applyOpenAICreateProxyDefault()
       const generation = ++retryDefaultsGeneration
       accountRetryAPI.get().then(data => {
         if (props.show && generation === retryDefaultsGeneration && !retryCountEdited.value) poolModeRetryCount.value = data.count
@@ -5204,6 +5223,19 @@ watch(
 )
 
 // Reset platform-specific settings when platform changes
+watch([() => form.platform, isOAuthFlow], ([platform, oauth]) => {
+  if (!concurrencyEdited) form.concurrency = platform === 'openai' && oauth ? 150 : platform === 'grok' ? 1 : 10
+  if (platform === 'openai' && oauth) {
+    void applyOpenAICreateProxyDefault()
+  } else {
+    proxyDefaultsGeneration++
+    if (automaticProxyDefault) {
+      form.proxy_mode = ''
+      automaticProxyDefault = false
+    }
+  }
+})
+
 watch(
   () => form.platform,
   (newPlatform) => {
@@ -5287,7 +5319,7 @@ watch(
       openAIEndpointCapabilities.value = ['chat_completions', 'embeddings']
       openaiOAuthProfile.value = 'codex'
       excelBPSOptions.value = readExcelBPSOptions({ openai_excel_bps: true })
-      openaiOAuthResponsesWebSocketV2Mode.value = OPENAI_WS_MODE_OFF
+      openaiOAuthResponsesWebSocketV2Mode.value = OPENAI_WS_MODE_CTX_POOL
       openaiAPIKeyResponsesWebSocketV2Mode.value = OPENAI_WS_MODE_OFF
       codexCLIOnlyEnabled.value = false
       codexCLIOnlyAppServerEnabled.value = false
@@ -5685,6 +5717,9 @@ const submitCreateAccount = async (payload: CreateAccountRequest) => {
 
 // Methods
 const resetForm = () => {
+  proxyDefaultsGeneration++
+  automaticProxyDefault = false
+  concurrencyEdited = false
   step.value = 1
   form.name = ''
   form.notes = ''
@@ -5759,7 +5794,7 @@ const resetForm = () => {
   openAIEndpointCapabilities.value = ['chat_completions', 'embeddings']
   openaiOAuthProfile.value = 'codex'
   excelBPSOptions.value = readExcelBPSOptions({ openai_excel_bps: true })
-  openaiOAuthResponsesWebSocketV2Mode.value = OPENAI_WS_MODE_OFF
+  openaiOAuthResponsesWebSocketV2Mode.value = OPENAI_WS_MODE_CTX_POOL
   openaiAPIKeyResponsesWebSocketV2Mode.value = OPENAI_WS_MODE_OFF
   codexCLIOnlyEnabled.value = false
   codexCLIOnlyAppServerEnabled.value = false
