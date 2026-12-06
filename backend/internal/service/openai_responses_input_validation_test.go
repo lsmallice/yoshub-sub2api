@@ -21,14 +21,13 @@ func TestValidateOpenAIResponsesInput(t *testing.T) {
 		{"continuation", `{"previous_response_id":"resp_1"}`, ""},
 		{"prompt_template", `{"prompt":{"id":"pmpt_1"}}`, ""},
 		{"tool_and_reasoning", `{"input":[{"type":"reasoning","encrypted_content":"opaque"},{"type":"function_call_output","call_id":"call_1","output":"hello"}]}`, ""},
-		{"single_object", `{"input":{"role":"user","content":"hello"}}`, "input"},
+		{"single_object", `{"input":{"role":"user","content":"hello"}}`, ""},
 		{"number", `{"input":123}`, "input"},
 		{"true", `{"input":true}`, "input"},
 		{"false", `{"input":false}`, "input"},
-		{"null_item", `{"input":[null]}`, "input[0]"},
-		{"text_item", `{"input":["hello"]}`, "input[0]"},
-		{"nested_list", `{"input":[[]]}`, "input[0]"},
-		{"later_bad_item", `{"input":[{"role":"user","content":"hello"},42]}`, "input[1]"},
+		{"null_item", `{"input":[null]}`, ""},
+		{"text_item", `{"input":["hello"]}`, ""},
+		{"provider_item_schema", `{"input":[{"role":"user","content":"hello"},42]}`, ""},
 		{"duplicate", `{"input":[],"input":false}`, "input"},
 		{"escaped_duplicate", `{"input":[],"inpu\u0074":true}`, "input"},
 		{"case_duplicate", `{"input":[],"Input":[]}`, "input"},
@@ -94,6 +93,7 @@ func TestCodexInputList_AllOutboundBuilders(t *testing.T) {
 		{"null", `{"input":null}`, `[]`},
 		{"omitted", `{}`, `[]`},
 		{"list", `{"input":[{"role":"user","content":"hello"}]}`, `[{"role":"user","content":"hello"}]`},
+		{"object", `{"input":{"type":"message","role":"user","content":"hello"}}`, `[{"type":"message","role":"user","content":"hello"}]`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			body := []byte(tc.body[:len(tc.body)-1] + `,"model":"gpt-5.1","service_tier":"priority","previous_response_id":"resp_1","opaque":9007199254740993}`)

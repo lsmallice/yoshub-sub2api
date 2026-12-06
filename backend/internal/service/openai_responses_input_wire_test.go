@@ -18,14 +18,14 @@ func TestCodexInputList_NativeWireEveryTurn(t *testing.T) {
 	for _, mode := range []string{OpenAIWSIngressModeCtxPool, OpenAIWSIngressModePassthrough} {
 		for _, credential := range []string{AccountTypeOAuth, AccountTypeSetupToken} {
 			t.Run(mode+"/"+credential, func(t *testing.T) {
-				requests := make(chan []byte, 4)
+				requests := make(chan []byte, 5)
 				svc, account, _ := forcedWSService(t, func(w http.ResponseWriter, r *http.Request) {
 					conn, err := coderws.Accept(w, r, nil)
 					if err != nil {
 						return
 					}
 					defer conn.CloseNow()
-					for turn := 1; turn <= 4; turn++ {
+					for turn := 1; turn <= 5; turn++ {
 						_, payload, err := conn.Read(r.Context())
 						if err != nil {
 							return
@@ -49,10 +49,11 @@ func TestCodexInputList_NativeWireEveryTurn(t *testing.T) {
 					`{"type":"response.create","model":"gpt-5.1","input":"first","service_tier":"priority"}`,
 					`{"type":"response.create","model":"gpt-5.1","input":"second","service_tier":"priority","previous_response_id":"resp_input_1"}`,
 					`{"type":"response.create","model":"gpt-5.1","input":null,"service_tier":"priority","previous_response_id":"resp_input_2"}`,
-					`{"type":"response.create","model":"gpt-5.1","service_tier":"priority","previous_response_id":"resp_input_3"}`)
-				require.Len(t, frames, 4)
-				require.Len(t, requests, 4)
-				for turn := 0; turn < 4; turn++ {
+					`{"type":"response.create","model":"gpt-5.1","service_tier":"priority","previous_response_id":"resp_input_3"}`,
+					`{"type":"response.create","model":"gpt-5.1","input":{"type":"message","role":"user","content":"fifth"},"service_tier":"priority","previous_response_id":"resp_input_4"}`)
+				require.Len(t, frames, 5)
+				require.Len(t, requests, 5)
+				for turn := 0; turn < 5; turn++ {
 					payload := <-requests
 					require.True(t, gjson.GetBytes(payload, "input").IsArray(), "turn %d: Codex must receive a list", turn+1)
 					require.Equal(t, "priority", gjson.GetBytes(payload, "service_tier").String())
@@ -63,6 +64,42 @@ func TestCodexInputList_NativeWireEveryTurn(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+func TestResponsesInputGuard_APIKeyCompatibilityWire(t *testing.T) {
+	for _, input := range []string{
+		`"hello"`,
+		`{"type":"message","role":"user","content":"hello"}`,
+		`["hello",null,{"role":"user","content":"again"}]`,
+	} {
+		t.Run(input, func(t *testing.T) {
+			requests := make(chan []byte, 1)
+			svc, account, _ := forcedWSService(t, func(w http.ResponseWriter, r *http.Request) {
+				conn, err := coderws.Accept(w, r, nil)
+				if err != nil {
+					return
+				}
+				defer conn.CloseNow()
+				_, payload, err := conn.Read(r.Context())
+				if err != nil {
+					return
+				}
+				requests <- payload
+				_ = conn.Write(r.Context(), coderws.MessageText, []byte(forcedWSCompleted))
+				_, _, _ = conn.Read(r.Context())
+			})
+			body := []byte(`{"model":"gpt-5.1","input":` + input + `,"stream":false}`)
+			normalized, changed, err := NormalizeOpenAIResponsesIngressInput(nil, body)
+			require.NoError(t, err)
+			require.False(t, changed)
+			c, _ := forcedWSContext(t, "/v1/responses", 1, "provider-input-compatibility")
+			result, err := svc.Forward(c.Request.Context(), c, account, normalized)
+			require.NoError(t, err)
+			require.NotNil(t, result)
+			require.Len(t, requests, 1)
+			require.JSONEq(t, input, gjson.GetBytes(<-requests, "input").Raw, "API-key provider input must keep its wire shape")
+		})
 	}
 }
 
@@ -87,7 +124,7 @@ func TestResponsesInputGuard_ServiceRejectsWithoutDial(t *testing.T) {
 func TestCodexInputList_HTTPToSmartWSWire(t *testing.T) {
 	for _, passthrough := range []bool{false, true} {
 		for _, stream := range []bool{false, true} {
-			for _, input := range []string{`"hello"`, `null`} {
+			for _, input := range []string{`"hello"`, `null`, `{"type":"message","role":"user","content":"hello"}`} {
 				t.Run(fmt.Sprintf("passthrough=%v/stream=%v/input=%s", passthrough, stream, input), func(t *testing.T) {
 					requests := make(chan []byte, 1)
 					svc, account, upstream := forcedWSService(t, func(w http.ResponseWriter, r *http.Request) {

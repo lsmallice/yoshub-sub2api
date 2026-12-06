@@ -35,7 +35,7 @@ func inputGuardConcurrencyCache(calls *atomic.Int32) *concurrencyCacheMock {
 func TestResponsesInputGuard_HTTPRejectsBeforeAdmission(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	for _, stream := range []bool{false, true} {
-		for _, input := range []string{`42`, `true`, `false`, `{}`, `{"role":"user","content":"hello"}`, `[42]`, `[null]`, `["hello"]`, `[[{}]]`} {
+		for _, input := range []string{`42`, `true`, `false`} {
 			t.Run(fmt.Sprintf("stream=%v/input=%s", stream, input), func(t *testing.T) {
 				var slotCalls atomic.Int32
 				h := newOpenAIHandlerForPreviousResponseIDValidation(t, inputGuardConcurrencyCache(&slotCalls))
@@ -58,7 +58,7 @@ func TestResponsesInputGuard_HTTPRejectsBeforeAdmission(t *testing.T) {
 
 func TestResponsesInputGuard_WSFirstFrameRejectsBeforeAdmission(t *testing.T) {
 	gin.SetMode(gin.TestMode)
-	for _, input := range []string{`42`, `false`, `{}`, `[null]`} {
+	for _, input := range []string{`42`, `true`, `false`} {
 		t.Run(input, func(t *testing.T) {
 			var slotCalls atomic.Int32
 			h := newOpenAIHandlerForPreviousResponseIDValidation(t, inputGuardConcurrencyCache(&slotCalls))
@@ -82,7 +82,7 @@ func TestResponsesInputGuard_WSFirstFrameRejectsBeforeAdmission(t *testing.T) {
 
 func TestResponsesInputGuard_WSRejectsSubsequentTurn(t *testing.T) {
 	for _, mode := range []string{service.OpenAIWSIngressModeCtxPool, service.OpenAIWSIngressModePassthrough, service.OpenAIWSIngressModeHTTPBridge} {
-		for _, input := range []string{`42`, `true`, `{}`, `[null]`} {
+		for _, input := range []string{`42`, `true`, `false`} {
 			t.Run(mode+"/"+input, func(t *testing.T) {
 				var slots atomic.Int32
 				tc := openAIResponsesWSUsageLogCase{
@@ -111,4 +111,25 @@ func TestResponsesInputGuard_WSValidationIsNotAccountFailure(t *testing.T) {
 	require.False(t, shouldReportOpenAIWSProxyAccountFailure(wrapped))
 	require.False(t, shouldReportOpenAIWSProxyAccountFailure(fmt.Errorf("relay: %w", wrapped)))
 	require.True(t, shouldReportOpenAIWSProxyAccountFailure(errors.New("upstream connection failed")))
+}
+
+func TestResponsesInputGuard_DoesNotApplyToEmbeddings(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	for _, input := range []string{`"hello"`, `["hello","world"]`, `[1,2,3]`, `[[1,2],[3,4]]`} {
+		t.Run(input, func(t *testing.T) {
+			var slotCalls atomic.Int32
+			h := newOpenAIHandlerForPreviousResponseIDValidation(t, inputGuardConcurrencyCache(&slotCalls))
+			rec := httptest.NewRecorder()
+			c, _ := gin.CreateTestContext(rec)
+			c.Request = httptest.NewRequest(http.MethodPost, "/v1/embeddings", strings.NewReader(`{"model":"text-embedding-3-small","input":`+input+`}`))
+			c.Request.Header.Set("Content-Type", "application/json")
+			c.Set(string(middleware.ContextKeyAPIKey), &service.APIKey{ID: 101, User: &service.User{ID: 1}})
+			c.Set(string(middleware.ContextKeyUser), middleware.AuthSubject{UserID: 1, Concurrency: 1})
+			h.Embeddings(c)
+			// The fixture deliberately stops at concurrency admission, before any
+			// upstream call. Native embeddings inputs must reach that checkpoint.
+			require.EqualValues(t, 1, slotCalls.Load())
+			require.NotContains(t, rec.Body.String(), "input must")
+		})
+	}
 }

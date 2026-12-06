@@ -1925,15 +1925,6 @@ func normalizeOpenAIPassthroughOAuthBody(body []byte, compact bool) ([]byte, boo
 		normalized = next
 		changed = true
 	}
-	if inputResult := gjson.GetBytes(normalized, "input"); inputResult.IsObject() {
-		next, err := sjson.SetRawBytes(normalized, "input", []byte("["+inputResult.Raw+"]"))
-		if err != nil {
-			return body, false, fmt.Errorf("normalize passthrough body input object: %w", err)
-		}
-		normalized = next
-		changed = true
-	}
-
 	if compact {
 		if store := gjson.GetBytes(normalized, "store"); store.Exists() {
 			next, err := sjson.DeleteBytes(normalized, "store")

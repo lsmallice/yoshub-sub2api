@@ -1,7 +1,6 @@
 package service
 
 import (
-	"fmt"
 	"strings"
 
 	"github.com/Wei-Shaw/sub2api/internal/config"
@@ -47,24 +46,13 @@ func inspectOpenAIResponsesInput(body []byte) (hasLegacyFields bool, validationE
 		seen = true
 		// Omitted/null input is valid for prompt templates and continuation.
 		// Codex's list-only wire contract is handled at the transport boundary.
-		if input.Type == gjson.Null || input.Type == gjson.String {
+		// Single objects and string/null list items are supported by existing
+		// provider adapters. Do not apply Codex's narrower schema to every route.
+		if input.Type == gjson.Null || input.Type == gjson.String || input.IsObject() || input.IsArray() {
 			return true
 		}
-		if !input.IsArray() {
-			validationErr = &OpenAIResponsesInputValidationError{Param: "input", Message: "input must be a string or an array of objects"}
-			return false
-		}
-		index := 0
-		input.ForEach(func(_, item gjson.Result) bool {
-			if !item.IsObject() {
-				param := fmt.Sprintf("input[%d]", index)
-				validationErr = &OpenAIResponsesInputValidationError{Param: param, Message: param + " must be an object"}
-				return false
-			}
-			index++
-			return true
-		})
-		return validationErr == nil
+		validationErr = &OpenAIResponsesInputValidationError{Param: "input", Message: "input must be a string, object, array or null"}
+		return false
 	})
 	return hasLegacyFields, validationErr
 }
@@ -102,6 +90,8 @@ func openAICodexInputList(input any) (any, bool) {
 			return []any{}, true
 		}
 		return []any{map[string]any{"type": "message", "role": "user", "content": value}}, true
+	case map[string]any:
+		return []any{value}, true
 	default:
 		return input, false
 	}
@@ -118,6 +108,10 @@ func normalizeOpenAICodexInputList(body []byte) ([]byte, bool, error) {
 	if input.Type == gjson.String {
 		value, _ := openAICodexInputList(input.String())
 		next, err := sjson.SetBytes(body, "input", value)
+		return next, err == nil, err
+	}
+	if input.IsObject() {
+		next, err := sjson.SetRawBytes(body, "input", []byte("["+input.Raw+"]"))
 		return next, err == nil, err
 	}
 	return body, false, nil
