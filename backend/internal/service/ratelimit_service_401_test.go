@@ -106,7 +106,7 @@ func (r *tokenCacheInvalidatorRecorder) InvalidateToken(ctx context.Context, acc
 	return r.err
 }
 
-func TestRateLimitService_HandleUpstreamError_OAuth401SetsTempUnschedulable(t *testing.T) {
+func TestRateLimitService_HandleUpstreamError_OAuth401RefreshesWithoutTempPause(t *testing.T) {
 	t.Run("gemini", func(t *testing.T) {
 		repo := &rateLimitAccountRepoStub{}
 		invalidator := &tokenCacheInvalidatorRecorder{}
@@ -132,13 +132,13 @@ func TestRateLimitService_HandleUpstreamError_OAuth401SetsTempUnschedulable(t *t
 
 		shouldDisable := service.HandleUpstreamError(context.Background(), account, 401, http.Header{}, []byte("unauthorized"))
 
-		require.True(t, shouldDisable)
+		require.False(t, shouldDisable)
 		require.Equal(t, 0, repo.setErrorCalls)
-		require.Equal(t, 1, repo.tempCalls)
+		require.Zero(t, repo.tempCalls)
 		require.Len(t, invalidator.accounts, 1)
 	})
 
-	t.Run("antigravity_401_sets_temp_unschedulable", func(t *testing.T) {
+	t.Run("antigravity_401_requests_refresh_without_pause", func(t *testing.T) {
 		repo := &rateLimitAccountRepoStub{}
 		invalidator := &tokenCacheInvalidatorRecorder{}
 		service := NewRateLimitService(repo, nil, &config.Config{}, nil, nil)
@@ -156,11 +156,9 @@ func TestRateLimitService_HandleUpstreamError_OAuth401SetsTempUnschedulable(t *t
 
 		shouldDisable := service.HandleUpstreamError(context.Background(), account, 401, http.Header{}, []byte("unauthorized"))
 
-		require.True(t, shouldDisable)
+		require.False(t, shouldDisable)
 		require.Equal(t, 0, repo.setErrorCalls, "Antigravity OAuth 401 must keep status=active so refresh worker can recover it")
-		require.Equal(t, 1, repo.tempCalls)
-		require.Equal(t, int64(100), repo.lastTempID)
-		require.Contains(t, repo.lastTempReason, "invalid or expired credentials")
+		require.Zero(t, repo.tempCalls)
 		require.Equal(t, 1, repo.updateExtraCalls)
 		require.Equal(t, true, repo.lastExtraUpdates[antigravityForceTokenRefreshExtraKey])
 		require.Equal(t, "401_invalid", repo.lastExtraUpdates[antigravityForceTokenRefreshReasonExtraKey])
@@ -201,10 +199,9 @@ func TestRateLimitService_HandleUpstreamError_SparkShadow401RedirectsToParent(t 
 
 	shouldDisable := service.HandleUpstreamError(context.Background(), shadow, 401, http.Header{}, []byte("unauthorized"))
 
-	require.True(t, shouldDisable)
+	require.False(t, shouldDisable)
 	require.Equal(t, 0, repo.setErrorCalls, "spark shadow must not be permanently disabled on a parent-token 401")
-	require.Equal(t, 1, repo.tempCalls)
-	require.Equal(t, parentID, repo.lastTempID, "temp-unschedulable must target the credential owner (parent)")
+	require.Zero(t, repo.tempCalls)
 	require.Len(t, invalidator.accounts, 1)
 	require.Equal(t, parentID, invalidator.accounts[0].ID, "token cache invalidation must target the parent")
 }
@@ -230,9 +227,9 @@ func TestRateLimitService_HandleUpstreamError_OAuth401InvalidatorError(t *testin
 
 	shouldDisable := service.HandleUpstreamError(context.Background(), account, 401, http.Header{}, []byte("unauthorized"))
 
-	require.True(t, shouldDisable)
+	require.False(t, shouldDisable)
 	require.Equal(t, 0, repo.setErrorCalls)
-	require.Equal(t, 1, repo.tempCalls)
+	require.Zero(t, repo.tempCalls)
 	require.Equal(t, 0, repo.updateCredentialsCalls)
 	require.Len(t, invalidator.accounts, 1)
 }
@@ -298,10 +295,10 @@ func TestRateLimitService_HandleUpstreamError_OAuth401DoesNotOverwriteCredential
 
 	shouldDisable := service.HandleUpstreamError(context.Background(), account, 401, http.Header{}, []byte("unauthorized"))
 
-	require.True(t, shouldDisable)
+	require.False(t, shouldDisable)
 	require.Equal(t, 0, repo.updateCredentialsCalls, "401 handler must not write credentials back from the request-start snapshot")
 	require.Equal(t, 0, repo.updateExtraCalls, "OpenAI 401 must not set Antigravity force-refresh marker")
-	require.Equal(t, 1, repo.tempCalls, "401 handler should still set temp-unschedulable cooldown")
+	require.Zero(t, repo.tempCalls, "OAuth refreshable 401 must not temporarily pause scheduling")
 	require.Nil(t, repo.lastCredentials, "no credentials should have been persisted")
 }
 

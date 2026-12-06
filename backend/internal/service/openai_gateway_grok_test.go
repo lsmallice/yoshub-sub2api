@@ -3094,7 +3094,7 @@ func TestHandleGrokAccountUpstreamErrorSpendingLimitUsesRecoverableProbeCool(t *
 	require.Zero(t, repo.tempUnschedCalls)
 }
 
-func TestHandleGrokAccountUpstreamErrorTempUnschedulesNonRateLimitStates(t *testing.T) {
+func TestHandleGrokAccountUpstreamErrorTempUnschedulesNonOAuthStates(t *testing.T) {
 	tests := []struct {
 		name            string
 		status          int
@@ -3135,7 +3135,7 @@ func TestHandleGrokAccountUpstreamErrorTempUnschedulesNonRateLimitStates(t *test
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			account := &Account{ID: 61, Platform: PlatformGrok, Type: AccountTypeOAuth}
+			account := &Account{ID: 61, Platform: PlatformGrok, Type: AccountTypeAPIKey}
 			repo := &grokQuotaAccountRepo{}
 			svc := &OpenAIGatewayService{accountRepo: repo}
 			before := time.Now()

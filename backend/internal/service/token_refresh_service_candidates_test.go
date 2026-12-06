@@ -277,8 +277,8 @@ func TestTokenRefreshService_RefreshFailureDoesNotCallPrivacy(t *testing.T) {
 				require.Zero(t, repo.setTempUnschedCalls)
 			} else {
 				require.Zero(t, repo.setErrorCalls)
-				require.Equal(t, 1, repo.setTempUnschedCalls)
-				require.True(t, strings.HasPrefix(repo.lastTempUnschedReason, "token refresh retry exhausted:"))
+				require.Zero(t, repo.setTempUnschedCalls)
+				require.Empty(t, repo.lastTempUnschedReason)
 			}
 		})
 	}

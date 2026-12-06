@@ -936,6 +936,12 @@ func TestGetRequestCredentialStateMutationFailureStopsAndKeepsRuntimeBlock(t *te
 			_, _, err := svc.getRequestCredential(context.Background(), c, account)
 			var failoverErr *UpstreamFailoverError
 			require.ErrorAs(t, err, &failoverErr)
+			if tt.name == "transient state persistence" {
+				require.Equal(t, GatewayFailureScopeAccount, failoverErr.Scope)
+				require.Zero(t, repo.setTempUnschedCalls)
+				require.False(t, svc.isOpenAIAccountRuntimeBlocked(account))
+				return
+			}
 			require.Equal(t, GatewayFailureScopeProvider, failoverErr.Scope)
 			require.Equal(t, GrokCredentialReasonStateUpdate, failoverErr.Reason)
 			require.Equal(t, NextAccountStop, failoverErr.NextAccountAction)
@@ -977,7 +983,7 @@ func TestGrokCredentialMutationBoundariesHonorParentCancellation(t *testing.T) {
 		require.False(t, svc.isOpenAIAccountRuntimeBlocked(account))
 	})
 
-	t.Run("blocked temporary unschedule cancellation prevents runtime mutation", func(t *testing.T) {
+	t.Run("transient OAuth failure never starts a temporary pause", func(t *testing.T) {
 		account := expiredGrokOAuthAccountForCredentialTest(731)
 		baseRepo := &tokenRefreshAccountRepo{}
 		baseRepo.accountsByID = map[int64]*Account{account.ID: account}
@@ -988,6 +994,7 @@ func TestGrokCredentialMutationBoundariesHonorParentCancellation(t *testing.T) {
 		}
 		svc := &OpenAIGatewayService{accountRepo: repo}
 		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
 		result := make(chan error, 1)
 		go func() {
 			_, err := svc.applyGrokCredentialAccountFailure(ctx, account, grokCredentialFailureClass{
@@ -995,11 +1002,14 @@ func TestGrokCredentialMutationBoundariesHonorParentCancellation(t *testing.T) {
 			})
 			result <- err
 		}()
-		<-repo.setTempStarted
-		require.True(t, svc.isOpenAIAccountRuntimeBlocked(account), "runtime block must precede temporary unscheduling")
-		cancel()
-
-		require.ErrorIs(t, <-result, context.Canceled)
+		select {
+		case err := <-result:
+			require.NoError(t, err)
+		case <-repo.setTempStarted:
+			t.Fatal("OAuth transient failure attempted a temporary pause")
+		case <-time.After(time.Second):
+			t.Fatal("transient failure did not return")
+		}
 		require.Zero(t, baseRepo.setTempUnschedCalls)
 		require.False(t, svc.isOpenAIAccountRuntimeBlocked(account))
 	})
@@ -1202,6 +1212,13 @@ func TestGrokCredentialMutationCancellationAmbiguityConfirmsDurableCommit(t *tes
 
 			token, err := svc.applyGrokCredentialAccountFailure(ctx, account, tt.class)
 
+			if tt.class.transient {
+				require.NoError(t, err)
+				require.Empty(t, token)
+				require.False(t, svc.isOpenAIAccountRuntimeBlocked(account))
+				require.Zero(t, baseRepo.setTempUnschedCalls)
+				return
+			}
 			require.ErrorIs(t, err, context.DeadlineExceeded)
 			require.Empty(t, token)
 			require.True(t, tt.committed(account), "the detached confirmation must recognize the durable mutation")
@@ -1238,6 +1255,13 @@ func TestGrokCredentialInnerStateDeadlineAmbiguityConfirmsDurableCommit(t *testi
 
 			token, err := svc.applyGrokCredentialAccountFailure(context.Background(), account, tt.class)
 
+			if tt.class.transient {
+				require.NoError(t, err)
+				require.Empty(t, token)
+				require.False(t, svc.isOpenAIAccountRuntimeBlocked(account))
+				require.Zero(t, baseRepo.setTempUnschedCalls)
+				return
+			}
 			require.NoError(t, err, "the detached readback must resolve the inner timeout's commit ambiguity")
 			require.Empty(t, token)
 			require.True(t, svc.isOpenAIAccountRuntimeBlocked(account))
@@ -1274,6 +1298,13 @@ func TestGrokCredentialUnconfirmedInnerStateDeadlineStopsAndRetainsSafetyBlock(t
 
 			token, err := svc.applyGrokCredentialAccountFailure(context.Background(), account, tt.class)
 
+			if tt.class.transient {
+				require.NoError(t, err)
+				require.Empty(t, token)
+				require.False(t, svc.isOpenAIAccountRuntimeBlocked(account))
+				require.Zero(t, baseRepo.setTempUnschedCalls)
+				return
+			}
 			require.ErrorIs(t, err, errGrokCredentialStateUpdateFailed)
 			require.Empty(t, token)
 			require.True(t, svc.isOpenAIAccountRuntimeBlocked(account), "an unknown commit outcome must retain the local safety block")

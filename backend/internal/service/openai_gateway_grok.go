@@ -2105,7 +2105,7 @@ func isGrokSpendingLimitError(responseBody []byte) bool {
 }
 
 func (s *OpenAIGatewayService) tempUnscheduleGrok(ctx context.Context, account *Account, cooldown time.Duration, reason string) {
-	if s == nil || account == nil {
+	if s == nil || !account.AllowsTempUnschedulable() {
 		return
 	}
 	until := time.Now().Add(cooldown)

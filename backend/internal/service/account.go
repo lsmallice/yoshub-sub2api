@@ -209,7 +209,7 @@ func (a *Account) isSchedulableAt(now time.Time) bool {
 	if a.RateLimitResetAt != nil && now.Before(*a.RateLimitResetAt) {
 		return false
 	}
-	if a.TempUnschedulableUntil != nil && now.Before(*a.TempUnschedulableUntil) {
+	if a.HasActiveTempUnschedulable(now) {
 		return false
 	}
 	if a.SupportsAccountQuota() && a.IsQuotaExceeded() {
@@ -223,9 +223,7 @@ func (a *Account) isSchedulableAt(now time.Time) bool {
 // 检查「凭据/账号/传输可用性」:
 //   - 账号 active(非禁用/删除);
 //   - OAuth token 未过期(AutoPauseOnExpired+ExpiresAt);
-//   - 未处于 TempUnschedulableUntil 冷却期 —— 对 OpenAI 账号该字段由 401 鉴权失败 /
-//     token 刷新耗尽 / transport·proxy 故障写入(ratelimit/token_refresh/upstream_transport),
-//     都代表**共享凭据或传输通道坏死**;影子共享母 token+proxy,故母处于该冷却期时影子也不可用。
+//   - 非 OAuth 账号仍检查 TempUnschedulableUntil；OAuth 的历史临时状态不参与调度。
 //
 // **刻意排除** global 维度的限流/过载窗口(RateLimitResetAt / OverloadUntil)与母账号自身的
 // 手动 Schedulable 开关:spark 影子拥有独立 spark 配额窗口,母账号 global 429(走 RateLimitResetAt)
@@ -238,7 +236,7 @@ func (a *Account) IsCredentialUsableForShadow() bool {
 	if a.isSchedulingExpired(now) {
 		return false
 	}
-	if a.TempUnschedulableUntil != nil && now.Before(*a.TempUnschedulableUntil) {
+	if a.HasActiveTempUnschedulable(now) {
 		return false
 	}
 	return true
@@ -446,6 +444,9 @@ func (a *Account) GetCredentialAsInt64(key string) int64 {
 }
 
 func (a *Account) IsTempUnschedulableEnabled() bool {
+	if !a.AllowsTempUnschedulable() {
+		return false
+	}
 	if a.Credentials == nil {
 		return false
 	}

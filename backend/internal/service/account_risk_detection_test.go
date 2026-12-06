@@ -365,7 +365,7 @@ func TestAccountRiskResetsAndNeverStopsOnUnknown(t *testing.T) {
 				s.groups.(*riskTestGroups).inactive = true
 			case "cooldown":
 				until := time.Now().Add(time.Hour)
-				accounts.pool[0].TempUnschedulableUntil = &until
+				accounts.pool[0].RateLimitResetAt = &until
 			case "quota":
 				accounts.pool[0].Credentials = map[string]any{"account_scheduling_threshold": 99}
 				accounts.pool[0].Extra = map[string]any{"codex_5h_used_percent": 100., "codex_5h_reset_at": time.Now().Add(time.Hour).Format(time.RFC3339)}

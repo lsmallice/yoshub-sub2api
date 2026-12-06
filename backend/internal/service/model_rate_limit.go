@@ -8,6 +8,7 @@ import (
 
 	"github.com/Wei-Shaw/sub2api/internal/pkg/antigravity"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/ctxkey"
+	"github.com/tidwall/gjson"
 )
 
 const (
@@ -196,6 +197,14 @@ func (a *Account) modelRateLimitResetAt(scope string) *time.Time {
 	rawLimit, ok := rawLimits[scope].(map[string]any)
 	if !ok {
 		return nil
+	}
+	if !a.AllowsTempUnschedulable() {
+		reason, _ := rawLimit["reason"].(string)
+		if strings.HasPrefix(strings.TrimSpace(reason), "{") &&
+			gjson.Get(reason, "scope").String() == TempUnschedScopeModel &&
+			gjson.Get(reason, "rule_index").Exists() && gjson.Get(reason, "until_unix").Int() > 0 {
+			return nil
+		}
 	}
 	resetAtRaw, ok := rawLimit["rate_limit_reset_at"].(string)
 	if !ok || strings.TrimSpace(resetAtRaw) == "" {

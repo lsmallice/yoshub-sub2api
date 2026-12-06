@@ -22,7 +22,7 @@ func TestAccountRiskProbe401ActionsAndNotification(t *testing.T) {
 		{"invalidated", `{"error":{"code":"token_invalidated"}}`, "rt", "stop", false},
 		{"unauthorized", `{"detail":"Unauthorized"}`, "rt", "stop", false},
 		{"no refresh", `{"detail":"token expired"}`, "", "stop", true},
-		{"refreshable", `{"detail":"token expired"}`, "rt", "cooldown", true},
+		{"refreshable", `{"detail":"token expired"}`, "rt", "notify_only", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s, store, accounts, _, now := riskHarness()
@@ -39,11 +39,12 @@ func TestAccountRiskProbe401ActionsAndNotification(t *testing.T) {
 			notifier := &riskNoticeStub{}
 			s.notifier = notifier
 			callbacks := 0
-			s.onProbe401Committed = func(_ context.Context, a *Account, until time.Time, invalidate bool) {
+			s.onProbe401Committed = func(_ context.Context, a *Account, until time.Time, invalidate, block bool) {
 				callbacks++
 				require.Equal(t, job.account.ID, a.ID)
-				require.Equal(t, tc.action == "stop", until.IsZero())
+				require.True(t, until.IsZero())
 				require.Equal(t, tc.invalidate, invalidate)
+				require.Equal(t, tc.action == "stop", block)
 			}
 			s.runProbe(context.Background(), job)
 			require.Len(t, upstream.requests, 1)
@@ -53,17 +54,21 @@ func TestAccountRiskProbe401ActionsAndNotification(t *testing.T) {
 			require.Equal(t, accountRiskProbe401, r.Events[0].Kind)
 			require.Equal(t, tc.action, r.Events[0].Action)
 			require.Equal(t, "pending", r.Events[0].Notification)
-			if tc.action == "cooldown" {
+			if tc.action == "notify_only" {
 				require.Equal(t, StatusActive, accounts.pool[0].Status)
 				require.True(t, accounts.pool[0].Schedulable)
-				require.WithinDuration(t, time.Now().Add(10*time.Minute), *accounts.pool[0].TempUnschedulableUntil, time.Second)
+				require.Nil(t, accounts.pool[0].TempUnschedulableUntil)
 			} else {
 				require.Equal(t, StatusError, accounts.pool[0].Status)
 				require.False(t, accounts.pool[0].Schedulable)
 			}
 			pool, err := s.candidates(context.Background(), 7, now)
 			require.NoError(t, err)
-			require.Empty(t, pool)
+			if tc.action == "stop" {
+				require.Empty(t, pool)
+			} else {
+				require.Len(t, pool, 1)
+			}
 			// A duplicate finish / another worker cannot publish the same event twice.
 			require.NoError(t, s.finishProbe(context.Background(), job, AccountRiskProbeResult{}, errors.New("duplicate"), now))
 			require.Len(t, r.Events, 1)
@@ -75,8 +80,8 @@ func TestAccountRiskProbe401ActionsAndNotification(t *testing.T) {
 			require.Contains(t, notifier.messages[0], "401")
 			require.NotContains(t, notifier.messages[0], "private-")
 			require.Equal(t, "sent", r.Events[0].Notification)
-			if tc.action == "cooldown" {
-				require.Contains(t, notifier.messages[0], "冷却至 "+formatNotificationTime(*accounts.pool[0].TempUnschedulableUntil))
+			if tc.action == "notify_only" {
+				require.Contains(t, notifier.messages[0], "未临时停调")
 			} else {
 				require.Contains(t, notifier.messages[0], "已关闭")
 			}

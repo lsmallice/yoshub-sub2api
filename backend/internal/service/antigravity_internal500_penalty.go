@@ -115,6 +115,9 @@ func (s *AntigravityGatewayService) applyInternal500Penalty(
 		slog.Warn("internal500_account_disabled",
 			"account_id", account.ID, "account_name", account.Name, "consecutive_count", count)
 	case count == 2:
+		if !account.AllowsTempUnschedulable() {
+			return
+		}
 		until := time.Now().Add(tier2)
 		reason := fmt.Sprintf("INTERNAL 500 x%d (temp unsched %v)", count, tier2)
 		if err := s.accountRepo.SetTempUnschedulable(ctx, account.ID, until, reason); err != nil {
@@ -125,6 +128,9 @@ func (s *AntigravityGatewayService) applyInternal500Penalty(
 			"account_id", account.ID, "account_name", account.Name,
 			"duration", tier2, "consecutive_count", count)
 	case count == 1:
+		if !account.AllowsTempUnschedulable() {
+			return
+		}
 		until := time.Now().Add(tier1)
 		reason := fmt.Sprintf("INTERNAL 500 x%d (temp unsched %v)", count, tier1)
 		if err := s.accountRepo.SetTempUnschedulable(ctx, account.ID, until, reason); err != nil {

@@ -154,9 +154,7 @@ func TestParentHealthyForShadow(t *testing.T) {
 			"母账号过载退避不应连坐 spark 影子")
 	})
 
-	t.Run("temp_unschedulable_parent_blocks_shadow", func(t *testing.T) {
-		// G2:TempUnschedulableUntil 对 OpenAI 账号由 401/token 刷新耗尽/transport·proxy 写入,
-		// 代表共享凭据/传输坏死 → 影子共享母 token+proxy,应被挡(与 global 限流 RateLimitResetAt 区分)。
+	t.Run("legacy_oauth_temp_pause_does_not_block_shadow", func(t *testing.T) {
 		until := time.Now().Add(15 * time.Minute)
 		tempUnschedParent := &Account{
 			ID:                     100,
@@ -172,8 +170,7 @@ func TestParentHealthyForShadow(t *testing.T) {
 			}
 			return nil
 		}
-		require.False(t, parentHealthyForShadow(shadow, lookup),
-			"母账号 TempUnschedulableUntil(凭据/传输坏死)冷却期内应挡住影子")
+		require.True(t, parentHealthyForShadow(shadow, lookup))
 	})
 
 	t.Run("expired_parent_credentials_block_shadow", func(t *testing.T) {

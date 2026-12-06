@@ -331,7 +331,7 @@ type accountRiskProber interface {
 }
 
 type AccountRiskService struct {
-	onProbe401Committed func(context.Context, *Account, time.Time, bool)
+	onProbe401Committed func(context.Context, *Account, time.Time, bool, bool)
 	customErrorCache    accountRiskCustomCache
 	counter429          AccountRisk429Counter
 	store               AccountRiskStore
@@ -931,7 +931,8 @@ func (s *AccountRiskService) finishProbe(ctx context.Context, job *accountRiskJo
 	if err == nil && recorded {
 		if authOwner != nil && s.onProbe401Committed != nil {
 			invalidate := result.auth401.failure == credential401Refreshable || result.auth401.failure == credential401MissingRefresh
-			s.onProbe401Committed(ctx, authOwner, cooldownUntil, invalidate)
+			block := result.auth401.failure != credential401Refreshable || authOwner.AllowsTempUnschedulable()
+			s.onProbe401Committed(ctx, authOwner, cooldownUntil, invalidate, block)
 		}
 		s.wakeNotifications()
 	}
