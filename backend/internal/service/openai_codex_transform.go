@@ -339,21 +339,8 @@ func applyCodexOAuthTransformWithOptions(reqBody map[string]any, opts codexOAuth
 		})
 		reqBody["input"] = input
 		result.Modified = true
-	} else if inputStr, ok := reqBody["input"].(string); ok {
-		// ChatGPT codex endpoint requires input to be a list, not a string.
-		// Convert string input to the expected message array format.
-		trimmed := strings.TrimSpace(inputStr)
-		if trimmed != "" {
-			reqBody["input"] = []any{
-				map[string]any{
-					"type":    "message",
-					"role":    "user",
-					"content": inputStr,
-				},
-			}
-		} else {
-			reqBody["input"] = []any{}
-		}
+	} else if input, changed := openAICodexInputList(reqBody["input"]); changed {
+		reqBody["input"] = input
 		result.Modified = true
 	}
 

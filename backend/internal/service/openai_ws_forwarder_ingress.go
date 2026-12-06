@@ -192,6 +192,9 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 	if account == nil {
 		return errors.New("account is nil")
 	}
+	if err := ValidateOpenAIResponsesInput(firstClientMessage); err != nil {
+		return NewOpenAIWSClientCloseError(coderws.StatusPolicyViolation, err.Error(), err)
+	}
 	if account.IsExcelOAuth() || account.IsExcelBPSEnabledForModel(gjson.GetBytes(firstClientMessage, "model").String()) {
 		return NewOpenAIWSClientCloseError(coderws.StatusPolicyViolation, "Excel BPS models require HTTP/SSE", nil)
 	}
@@ -368,6 +371,9 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 		// （GHSA-p3r4-jcm3-2hph），在读取任何字段之前拒绝。
 		if field, conflict := requestmodel.ConflictingField("application/json", trimmed); conflict {
 			return openAIWSClientPayload{}, NewOpenAIWSClientCloseError(coderws.StatusPolicyViolation, fmt.Sprintf("websocket request payload declares field %.64q more than once", field), nil)
+		}
+		if err := ValidateOpenAIResponsesInput(trimmed); err != nil {
+			return openAIWSClientPayload{}, NewOpenAIWSClientCloseError(coderws.StatusPolicyViolation, err.Error(), err)
 		}
 
 		values := gjson.GetManyBytes(trimmed, "type", "model", "prompt_cache_key", "previous_response_id")
@@ -1126,10 +1132,18 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 				}
 			}()
 		}
+		wirePayload := payload
+		if account.UsesOpenAICodexProtocol() {
+			var err error
+			wirePayload, _, err = normalizeOpenAICodexInputList(payload)
+			if err != nil {
+				return nil, fmt.Errorf("normalize Codex websocket input: %w", err)
+			}
+		}
 		dispatch := beginSmartWSDispatch(c)
 		dispatch.state.Store(smartWSMayBeSent)
 		observation.dispatched = true
-		if err := lease.WriteJSONWithContextTimeout(ctx, json.RawMessage(payload), s.openAIWSWriteTimeout()); err != nil {
+		if err := lease.WriteJSONWithContextTimeout(ctx, json.RawMessage(wirePayload), s.openAIWSWriteTimeout()); err != nil {
 			return nil, wrapOpenAIWSIngressTurnError(
 				"write_upstream",
 				fmt.Errorf("write upstream websocket request: %w", err),
@@ -1251,7 +1265,7 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 							observation.reused, observation.dispatched = true, true
 							dispatch = beginSmartWSDispatch(c)
 							dispatch.state.Store(smartWSMayBeSent)
-							if writeErr := lease.WriteJSONWithContextTimeout(ctx, json.RawMessage(payload), s.openAIWSWriteTimeout()); writeErr != nil {
+							if writeErr := lease.WriteJSONWithContextTimeout(ctx, json.RawMessage(wirePayload), s.openAIWSWriteTimeout()); writeErr != nil {
 								return nil, wrapOpenAIWSIngressTurnError("write_upstream", writeErr, false)
 							}
 							continue
