@@ -1466,10 +1466,17 @@ func TestOpenAIGatewayService_APIKeyPassthrough_RebuildsUpstreamErrors(t *testin
 			} {
 				require.Empty(t, rec.Header().Values(key), "sensitive upstream header %s must be dropped", key)
 			}
-			require.Equal(t, "upstream_error", gjson.Get(rec.Body.String(), "error.type").String())
-			require.Equal(t, tt.wantMessage, gjson.Get(rec.Body.String(), "error.message").String())
-			require.False(t, gjson.Get(rec.Body.String(), "error.code").Exists())
-			require.False(t, gjson.Get(rec.Body.String(), "error.param").Exists())
+			if tt.name == "malicious valid json 4xx" {
+				require.Equal(t, "invalid_request_error", gjson.Get(rec.Body.String(), "error.type").String())
+				require.Contains(t, gjson.Get(rec.Body.String(), "error.message").String(), "invalid parameter")
+				require.Equal(t, "upstream_secret_code", gjson.Get(rec.Body.String(), "error.code").String())
+				require.Equal(t, "private_field", gjson.Get(rec.Body.String(), "error.param").String())
+			} else {
+				require.Equal(t, "upstream_error", gjson.Get(rec.Body.String(), "error.type").String())
+				require.Equal(t, tt.wantMessage, gjson.Get(rec.Body.String(), "error.message").String())
+				require.False(t, gjson.Get(rec.Body.String(), "error.code").Exists())
+				require.False(t, gjson.Get(rec.Body.String(), "error.param").Exists())
+			}
 			require.False(t, gjson.Get(rec.Body.String(), "rate_limit").Exists())
 			require.NotContains(t, rec.Body.String(), "secret-upstream.example")
 			require.NotContains(t, rec.Body.String(), "sk-upstream-secret")

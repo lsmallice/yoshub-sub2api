@@ -1915,6 +1915,13 @@ func (s *OpenAIGatewayService) handleSSEToJSON(resp *http.Response, c *gin.Conte
 		if failoverErr := s.nonStreamingTerminalFailureFailover(c, resp, account, false, terminalType, terminalPayload, msg, mappedModel); failoverErr != nil {
 			return nil, failoverErr
 		}
+		if isOpenAIDeterministicRequestError(0, terminalPayload) {
+			var result *openaiNonStreamingResult
+			if openAIUsageHasTokens(usage) {
+				result = &openaiNonStreamingResult{OpenAIUsage: usage, usage: usage}
+			}
+			return result, s.writeOpenAINonStreamingRequestError(resp, c, account, terminalPayload, msg)
+		}
 		return nil, s.writeOpenAINonStreamingProtocolError(resp, c, msg)
 	}
 	finalResponse, ok := extractCodexFinalResponse(bodyText)
@@ -2060,6 +2067,13 @@ func buildOpenAIResponseFailedPayload(responseID, model string, createdAt int64,
 		code = openAICapacityShedRetryableClientCode
 	}
 	errorBody := gin.H{"code": code, "message": message}
+	if isOpenAIDeterministicRequestError(0, source) {
+		errorType = "invalid_request_error"
+		errorBody["status_code"] = http.StatusBadRequest
+		if code == "" || code == "upstream_error" {
+			errorBody["code"] = "invalid_request"
+		}
+	}
 	if param := firstValidTrimmedGJSONString(source, "error.param", "response.error.param"); param != "" && len(param) <= openAIPassthroughClientErrorFieldMaxBytes {
 		errorBody["param"] = param
 	}
@@ -2101,7 +2115,7 @@ func sanitizeOpenAIResponseFailedEventForClient(payload []byte, eventType string
 	if (!isFailedEvent && eventType != "error") || len(payload) == 0 || !gjson.ValidBytes(payload) {
 		return payload, false
 	}
-	updated := payload
+	updated, _ := normalizeOpenAIRequestError(payload)
 	// 容量降载码对 Codex CLI 是致命错误；事件既然要写给客户端（failover 已不可用），
 	// 就改写为客户端可重试的错误码。error 帧与 response.failed 都要改：上游降载
 	// 总是先推 error 帧再收 failed，两帧携带同一个错误。
