@@ -645,6 +645,7 @@ func (s *OpenAIGatewayService) handleStreamingResponseWithReasoning(ctx context.
 				bareErrorPayload = nil
 				bareErrorAccountSideEffectsPending = false
 				failedMessage = ""
+				c.Set(openAIRequestErrorKey, false)
 			}
 			if codexFailureTerminal && sawBareError && !sawResponseFailed && eventType != "response.failed" {
 				suppressCurrentEvent = true
@@ -715,6 +716,13 @@ func (s *OpenAIGatewayService) handleStreamingResponseWithReasoning(ctx context.
 						return
 					}
 				}
+				// HTTP SSE shares the request-error contract with SmartWS. A final
+				// failure is authoritative over an earlier bare error; recovery
+				// signals above have not committed a request failure yet.
+				if eventType == "response.failed" {
+					c.Set(openAIRequestErrorKey, false)
+				}
+				markOpenAIRequestError(c, 0, dataBytes)
 				if outputStarted && !cyberHit {
 					if codexFailureTerminal && eventType == "error" {
 						// OpenAI commonly follows a bare error with response.failed.

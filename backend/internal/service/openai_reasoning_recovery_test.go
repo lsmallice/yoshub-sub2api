@@ -119,11 +119,57 @@ func TestReasoningRecoveryPreservesInputAndSuccessfulAttempt(t *testing.T) {
 			require.Equal(t, "gpt-5.1", result.UpstreamResponseModel)
 			require.False(t, result.UpstreamResponseModelConflict)
 			require.False(t, SmartWSFailureDelivered(c))
+			require.False(t, c.GetBool(openAIRequestErrorKey))
 			require.NotContains(t, rec.Body.String(), "resp_rejected")
 			require.NotContains(t, rec.Body.String(), "invalid_encrypted_content")
 			require.Contains(t, rec.Body.String(), "response.completed")
 			require.False(t, s.getOpenAIWSStateStore().HasAnySessionInvalidEncryptedContent())
 		})
+	}
+}
+
+func TestReasoningRecoveryKeepsRetryFailureClassification(t *testing.T) {
+	for _, smart := range []bool{false, true} {
+		for _, tc := range []struct {
+			name, failure string
+			requestError  bool
+		}{
+			{"upstream_failure", `{"type":"response.failed","response":{"id":"resp_retry","status":"failed","error":{"type":"server_error","code":"server_error","status_code":503,"message":"upstream unavailable"}}}`, false},
+			{"request_failure", `{"type":"response.failed","response":{"id":"resp_retry","status":"failed","error":{"type":"invalid_request_error","code":"invalid_value","status_code":400,"message":"invalid remaining input"}}}`, true},
+		} {
+			t.Run(map[bool]string{false: "http", true: "ws"}[smart]+"/"+tc.name, func(t *testing.T) {
+				var calls atomic.Int32
+				s, a, h := forcedWSService(t, func(w http.ResponseWriter, r *http.Request) {
+					conn, err := forcedWSUpgrader.Upgrade(w, r, nil)
+					if err != nil {
+						return
+					}
+					defer conn.Close()
+					for {
+						if _, _, err := conn.ReadMessage(); err != nil {
+							return
+						}
+						frame := encryptedWireFailed
+						if calls.Add(1) > 1 {
+							frame = tc.failure
+						}
+						_ = conn.WriteMessage(websocket.TextMessage, []byte(frame))
+					}
+				})
+				h.responses = []*http.Response{reasoningRecoverySSE(encryptedWireFailed), reasoningRecoverySSE(tc.failure)}
+				c, rec := encryptedDispatchContext(t, smart)
+				_, err := s.Forward(c.Request.Context(), c, a, []byte(reasoningRecoveryBody))
+				require.Error(t, err)
+				if smart {
+					require.EqualValues(t, 2, calls.Load())
+					require.Zero(t, h.callCount)
+				} else {
+					require.Equal(t, 2, h.callCount)
+				}
+				require.NotContains(t, rec.Body.String(), "invalid_encrypted_content")
+				require.Equal(t, tc.requestError, isOpenAIRequestFailure(err), "the rejected first attempt must not classify the retry: %v", err)
+			})
+		}
 	}
 }
 

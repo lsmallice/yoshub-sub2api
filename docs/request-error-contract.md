@@ -23,6 +23,13 @@ and custom request-error pause rules. Account authentication, rate limits,
 capacity failures and explicit protocol repair attempts keep their existing
 policies. Partial usage is retained for the existing billing owner.
 
+For ordinary HTTP streaming Responses, an explicit encrypted-reasoning rejection
+before output, tool activity or usage may remove reasoning ciphertext and retry
+once on the same account. Readable history and other ciphertext are preserved.
+Native WS, passthrough, background and previous-response continuations are excluded.
+The retry clears the rejected attempt's error classification; its own final
+response determines whether the result is a request error or an upstream failure.
+
 ## Validation
 
 `TestRequestErrorContract*` covers classification, no retry, no account-health

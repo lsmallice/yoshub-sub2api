@@ -208,6 +208,7 @@ func stripRejectedOpenAIReasoningCiphertext(body []byte) ([]byte, int, error) {
 // The rejected attempt has no work or client-visible output. Discard its
 // adapter evidence so a successful retry cannot be finalized as that failure.
 func resetOpenAIReasoningRecoveryAttempt(c *gin.Context) {
+	c.Set(openAIRequestErrorKey, false)
 	c.Set(smartWSDispatchKey, nil)
 	c.Set(smartWSObservationKey, nil)
 	c.Set(smartWSHTTPFailureKey, nil)
