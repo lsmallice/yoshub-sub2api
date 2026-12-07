@@ -462,7 +462,7 @@ func TestGetRequestCredentialWarmCachedAccessWithMissingRefreshPermanentlyFailsO
 func TestGetRequestCredentialMapsTransientAndProviderFailuresSeparately(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 
-	t.Run("account transient temporarily unschedules", func(t *testing.T) {
+	t.Run("account transient retries without temporary unscheduling", func(t *testing.T) {
 		account := expiredGrokOAuthAccountForCredentialTest(702)
 		repo := &tokenRefreshAccountRepo{}
 		repo.accountsByID = map[int64]*Account{account.ID: account}
@@ -479,8 +479,8 @@ func TestGetRequestCredentialMapsTransientAndProviderFailuresSeparately(t *testi
 		require.Equal(t, GrokCredentialReasonRefreshTransient, failoverErr.Reason)
 		require.True(t, failoverErr.ShouldRetryNextAccount())
 		require.Zero(t, repo.setErrorCalls)
-		require.Equal(t, 1, repo.setTempUnschedCalls)
-		require.True(t, svc.isOpenAIAccountRuntimeBlocked(account))
+		require.Zero(t, repo.setTempUnschedCalls)
+		require.False(t, svc.isOpenAIAccountRuntimeBlocked(account))
 	})
 
 	t.Run("shared provider configuration stops without mutation", func(t *testing.T) {
@@ -588,9 +588,15 @@ func TestGetRequestCredentialMapsTransientAndProviderFailuresSeparately(t *testi
 				_, _, err := svc.getRequestCredential(context.Background(), c, staleAccount)
 				var failoverErr *UpstreamFailoverError
 				require.ErrorAs(t, err, &failoverErr)
-				require.Equal(t, GatewayFailureScopeAccount, failoverErr.Scope)
-				require.Equal(t, GrokCredentialReasonAccountChanged, failoverErr.Reason)
-				require.Equal(t, NextAccountRetry, failoverErr.NextAccountAction)
+				if tt.name == "account temporarily unschedulable" {
+					require.Equal(t, GatewayFailureScopeProvider, failoverErr.Scope)
+					require.Equal(t, GrokCredentialReasonProviderConfig, failoverErr.Reason)
+					require.Equal(t, NextAccountStop, failoverErr.NextAccountAction)
+				} else {
+					require.Equal(t, GatewayFailureScopeAccount, failoverErr.Scope)
+					require.Equal(t, GrokCredentialReasonAccountChanged, failoverErr.Reason)
+					require.Equal(t, NextAccountRetry, failoverErr.NextAccountAction)
+				}
 				require.Zero(t, repo.setErrorCalls)
 				require.Zero(t, repo.setTempUnschedCalls)
 				require.Empty(t, cache.deletedKeys)
@@ -733,9 +739,9 @@ func TestGetRequestCredentialMapsTransientAndProviderFailuresSeparately(t *testi
 		require.Equal(t, GrokCredentialReasonRefreshTransient, failoverErr.Reason)
 		require.Equal(t, NextAccountRetry, failoverErr.NextAccountAction)
 		require.Zero(t, repo.setErrorCalls)
-		require.Equal(t, 1, repo.setTempUnschedCalls)
+		require.Zero(t, repo.setTempUnschedCalls)
 		require.Empty(t, cache.deletedKeys)
-		require.True(t, svc.isOpenAIAccountRuntimeBlocked(account))
+		require.False(t, svc.isOpenAIAccountRuntimeBlocked(account))
 	})
 
 	t.Run("proxy repository read failure stops without account mutation", func(t *testing.T) {
@@ -1439,9 +1445,19 @@ func TestCredentialFailureConditionalMutationLosesToConcurrentRefresh(t *testing
 
 			token, kind, err := svc.getRequestCredential(context.Background(), c, account)
 
-			require.NoError(t, err)
-			require.Equal(t, "refresh-won-token", token)
-			require.Equal(t, "oauth", kind)
+			if tt.name == "transient" {
+				var failure *UpstreamFailoverError
+				require.ErrorAs(t, err, &failure)
+				require.Equal(t, GrokCredentialReasonRefreshTransient, failure.Reason)
+				require.True(t, failure.ShouldRetryNextAccount())
+				require.NotNil(t, repo.beforeConditionalState, "OAuth transient failures never enter a temporary mutation")
+				require.Empty(t, token)
+				require.Empty(t, kind)
+			} else {
+				require.NoError(t, err)
+				require.Equal(t, "refresh-won-token", token)
+				require.Equal(t, "oauth", kind)
+			}
 			require.Zero(t, repo.setErrorCalls)
 			require.Zero(t, repo.setTempUnschedCalls)
 			require.Empty(t, cache.deletedKeys)
@@ -1482,7 +1498,12 @@ func TestCredentialFailureConditionalMutationLosesToConcurrentProxyRepair(t *tes
 
 			var failoverErr *UpstreamFailoverError
 			require.ErrorAs(t, err, &failoverErr)
-			require.Equal(t, GrokCredentialReasonAccountChanged, failoverErr.Reason)
+			if tt.name == "transient" {
+				require.Equal(t, GrokCredentialReasonRefreshTransient, failoverErr.Reason)
+				require.NotNil(t, repo.beforeConditionalState)
+			} else {
+				require.Equal(t, GrokCredentialReasonAccountChanged, failoverErr.Reason)
+			}
 			require.Equal(t, NextAccountRetry, failoverErr.NextAccountAction)
 			require.Zero(t, repo.setErrorCalls)
 			require.Zero(t, repo.setTempUnschedCalls)
@@ -1549,6 +1570,23 @@ func TestCredentialFailureConditionalMutationLosesToConcurrentUnschedulableState
 
 				token, err := svc.applyGrokCredentialAccountFailure(context.Background(), account, classCase.class)
 
+				if classCase.class.transient {
+					require.NoError(t, err)
+					require.Empty(t, token)
+					require.NotNil(t, repo.beforeConditionalState, "no temporary mutation is attempted")
+					require.Zero(t, repo.setErrorCalls)
+					require.Zero(t, repo.setTempUnschedCalls)
+					require.False(t, svc.isOpenAIAccountRuntimeBlocked(account))
+					return
+				}
+				if stateCase.name == "temporary cooldown" {
+					require.NoError(t, err)
+					require.Empty(t, token)
+					require.Equal(t, 1, repo.setErrorCalls, "legacy temporary state cannot suppress a permanent credential failure")
+					require.Zero(t, repo.setTempUnschedCalls)
+					require.True(t, svc.isOpenAIAccountRuntimeBlocked(account))
+					return
+				}
 				require.ErrorIs(t, err, errOAuthRefreshAccountStateChanged)
 				require.Empty(t, token)
 				require.Zero(t, repo.setErrorCalls)
@@ -1607,6 +1645,23 @@ func TestCredentialFailureCASMissDoesNotRecoverIneligibleLatestCredential(t *tes
 
 				token, err := svc.applyGrokCredentialAccountFailure(context.Background(), account, classCase.class)
 
+				if classCase.class.transient {
+					require.NoError(t, err)
+					require.Empty(t, token)
+					require.NotNil(t, repo.beforeConditionalState, "no temporary mutation is attempted")
+					require.Zero(t, repo.setErrorCalls)
+					require.Zero(t, repo.setTempUnschedCalls)
+					require.False(t, svc.isOpenAIAccountRuntimeBlocked(account))
+					return
+				}
+				if stateCase.name == "temporarily unschedulable" {
+					require.NoError(t, err)
+					require.Equal(t, "fresh-but-ineligible-token", token, "legacy OAuth temporary state does not disqualify refreshed credentials")
+					require.Zero(t, repo.setErrorCalls)
+					require.Zero(t, repo.setTempUnschedCalls)
+					require.False(t, svc.isOpenAIAccountRuntimeBlocked(account))
+					return
+				}
 				require.ErrorIs(t, err, errOAuthRefreshAccountStateChanged)
 				require.Empty(t, token)
 				require.Zero(t, repo.setErrorCalls)

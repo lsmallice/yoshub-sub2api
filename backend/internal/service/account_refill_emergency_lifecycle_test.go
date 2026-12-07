@@ -116,8 +116,7 @@ func TestRefillEmergencyRecoveredAccountKeepsNormalDemand(t *testing.T) {
 	a.Concurrency = 100
 	b := a
 	b.ID = 2
-	until := time.Now().Add(time.Hour)
-	a.TempUnschedulableUntil = &until
+	a.Schedulable = false
 	accounts.accounts = []Account{a, b}
 	cache := &refillAdmissionTestCache{inUse: 110}
 	slots := NewConcurrencyService(cache)
@@ -132,7 +131,7 @@ func TestRefillEmergencyRecoveredAccountKeepsNormalDemand(t *testing.T) {
 	require.NoError(t, s.enterRefillEmergency(ctx, &state))
 	require.NoError(t, persist())
 	require.Equal(t, []int64{2}, state.Emergency.BoostedMembers)
-	accounts.accounts[0].TempUnschedulableUntil = nil
+	accounts.accounts[0].Schedulable = true
 	require.NoError(t, s.recoverRefillEmergency(ctx, &state, persist))
 	require.NotNil(t, state.Emergency, "recovering an existing account is not a delivery")
 	require.Equal(t, []int64{1, 2}, state.Emergency.BoostedMembers)
@@ -154,6 +153,21 @@ func TestRefillEmergencyRecoveredAccountKeepsNormalDemand(t *testing.T) {
 	require.True(t, refillCapacityHigh(state.Config, e), "81.5%% normal utilization must not become 67.9%% after emergency")
 	require.Positive(t, e.Needed)
 	require.Equal(t, 100, accounts.accounts[0].Concurrency)
+}
+
+func TestRefillOAuthLegacyTemporaryPauseRetainsCapacity(t *testing.T) {
+	_, store, _, _ := refillHarness(t)
+	state, err := decodeAccountRefillState(store.raw)
+	require.NoError(t, err)
+	a := refillTestAccount(time.Now().Add(2 * time.Hour))
+	a.Concurrency = 100
+	until := time.Now().Add(time.Hour)
+	a.TempUnschedulableUntil = &until
+	e := evaluateAccountRefill(state.Config, []Account{a}, nil, nil, time.Now())
+	require.Equal(t, 100, e.Capacity, "legacy OAuth temporary state cannot create false refill demand")
+	a.Schedulable = false
+	e = evaluateAccountRefill(state.Config, []Account{a}, nil, nil, time.Now())
+	require.Zero(t, e.Capacity, "manual stop still excludes the account from refill capacity")
 }
 
 func TestRefillEmergencyNormalCapacityStillTriggersMoreOrders(t *testing.T) {

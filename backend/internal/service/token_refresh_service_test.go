@@ -1577,7 +1577,7 @@ func TestPathA_GrokPermanentFailureCASLetsConcurrentAccountRepairWin(t *testing.
 	}
 }
 
-func TestPathA_GrokTransientFailureCASLetsConcurrentAccountRepairWin(t *testing.T) {
+func TestPathA_GrokTransientFailureNeverEntersTemporaryStateCAS(t *testing.T) {
 	tests := []struct {
 		name      string
 		configure func(*tokenRefreshAccountRepo)
@@ -1589,7 +1589,7 @@ func TestPathA_GrokTransientFailureCASLetsConcurrentAccountRepairWin(t *testing.
 				repo.reauthorizeOnTempCAS = true
 			},
 			assert: func(t *testing.T, account *Account) {
-				require.Equal(t, "fresh-refresh", account.GetGrokRefreshToken())
+				require.Equal(t, "attempted-refresh", account.GetGrokRefreshToken(), "no temporary-state CAS hook runs")
 			},
 		},
 		{
@@ -1599,9 +1599,9 @@ func TestPathA_GrokTransientFailureCASLetsConcurrentAccountRepairWin(t *testing.
 			},
 			assert: func(t *testing.T, account *Account) {
 				require.NotNil(t, account.ProxyID)
-				require.Equal(t, int64(902), *account.ProxyID)
+				require.Equal(t, int64(901), *account.ProxyID)
 				require.Equal(t, "attempted-refresh", account.GetGrokRefreshToken(),
-					"proxy-only repair must prove the proxy fingerprint independently of credentials")
+					"transient failure does not mutate credentials or proxy")
 			},
 		},
 	}
@@ -1634,8 +1634,8 @@ func TestPathA_GrokTransientFailureCASLetsConcurrentAccountRepairWin(t *testing.
 
 			err := service.refreshWithRetry(context.Background(), account, refresher, refresher, time.Hour)
 
-			require.ErrorIs(t, err, errRefreshSkipped)
-			require.Equal(t, 1, repo.conditionalTempCalls)
+			require.ErrorIs(t, err, refresher.err)
+			require.Zero(t, repo.conditionalTempCalls)
 			require.Zero(t, repo.setTempUnschedCalls)
 			require.Zero(t, blocker.blockCalls)
 			require.Equal(t, StatusActive, account.Status)

@@ -164,12 +164,13 @@ func TestOpenAIHTTPAuthMessagesUseExistingStatusPolicies(t *testing.T) {
 		body := []byte(`{"error":{"message":"account is disabled"}}`)
 
 		require.False(t, isOpenAIHTTPUpstreamAccessStateError(http.StatusUnauthorized, "", body))
-		require.True(t, svc.handleOpenAIAccountUpstreamError(context.Background(), account, http.StatusUnauthorized, nil, body))
+		require.False(t, svc.handleOpenAIAccountUpstreamError(context.Background(), account, http.StatusUnauthorized, nil, body))
 		require.Zero(t, repo.setErrorCalls)
-		require.Equal(t, 1, repo.tempCalls)
+		require.Zero(t, repo.tempCalls)
+		require.False(t, svc.isOpenAIAccountRuntimeBlocked(account))
 	})
 
-	t.Run("403 uses counter cooldown", func(t *testing.T) {
+	t.Run("oauth 403 does not apply temporary cooldown", func(t *testing.T) {
 		repo := &openAIAuthPolicyAccountRepo{}
 		counter := &openAIAuthPolicy403Counter{counts: []int64{1}}
 		rateLimits := NewRateLimitService(repo, nil, &config.Config{}, nil, nil)
@@ -180,9 +181,10 @@ func TestOpenAIHTTPAuthMessagesUseExistingStatusPolicies(t *testing.T) {
 		body := []byte(`{"error":{"message":"workspace has been suspended"}}`)
 
 		require.False(t, isOpenAIHTTPUpstreamAccessStateError(http.StatusForbidden, "", body))
-		require.True(t, svc.handleOpenAIAccountUpstreamError(context.Background(), account, http.StatusForbidden, nil, body))
+		require.False(t, svc.handleOpenAIAccountUpstreamError(context.Background(), account, http.StatusForbidden, nil, body))
 		require.Zero(t, repo.setErrorCalls)
-		require.Equal(t, 1, repo.tempCalls)
+		require.Zero(t, repo.tempCalls)
+		require.False(t, svc.isOpenAIAccountRuntimeBlocked(account))
 	})
 }
 

@@ -3246,7 +3246,7 @@ func TestHandleGrokAccountUpstreamError429PoolModeKeepsSchedulingState(t *testin
 	require.Nil(t, account.RateLimitResetAt)
 }
 
-func TestHandleGrokAccountUpstreamError402RecoversAfterCooldownExpiry(t *testing.T) {
+func TestHandleGrokAccountUpstreamError402KeepsOAuthSchedulable(t *testing.T) {
 	account := &Account{
 		ID: 610, Platform: PlatformGrok, Type: AccountTypeOAuth,
 		Status: StatusActive, Schedulable: true,
@@ -3255,12 +3255,11 @@ func TestHandleGrokAccountUpstreamError402RecoversAfterCooldownExpiry(t *testing
 	svc := &OpenAIGatewayService{accountRepo: repo}
 
 	svc.handleGrokAccountUpstreamError(context.Background(), account, http.StatusPaymentRequired, nil, nil)
-	require.True(t, svc.isOpenAIAccountRuntimeBlocked(account))
-	require.Equal(t, 1, repo.tempUnschedCalls)
+	require.False(t, svc.isOpenAIAccountRuntimeBlocked(account))
+	require.Zero(t, repo.tempUnschedCalls)
 
-	expired := time.Now().Add(-time.Second)
-	account.TempUnschedulableUntil = &expired
-	svc.openaiAccountRuntimeBlockUntil.Store(account.ID, expired)
+	legacyUntil := time.Now().Add(time.Hour)
+	account.TempUnschedulableUntil = &legacyUntil
 
 	require.False(t, svc.isOpenAIAccountRuntimeBlocked(account))
 	require.True(t, account.IsSchedulable())
