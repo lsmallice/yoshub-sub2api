@@ -49,8 +49,13 @@ func (s *OpenAIGatewayService) handleStreamingResponse(ctx context.Context, resp
 	return s.handleStreamingResponseWithReasoning(ctx, resp, c, account, startTime, originalModel, mappedModel, "")
 }
 
-func (s *OpenAIGatewayService) handleStreamingResponseWithReasoning(ctx context.Context, resp *http.Response, c *gin.Context, account *Account, startTime time.Time, originalModel, mappedModel, reasoningEffort string) (_ *openaiStreamingResult, resultErr error) {
+func (s *OpenAIGatewayService) handleStreamingResponseWithReasoning(ctx context.Context, resp *http.Response, c *gin.Context, account *Account, startTime time.Time, originalModel, mappedModel, reasoningEffort string, reasoningRecovery ...*openAIReasoningRecoveryAttempt) (_ *openaiStreamingResult, resultErr error) {
 	invalidEncryptedContent := false
+	var recovery *openAIReasoningRecoveryAttempt
+	if len(reasoningRecovery) > 0 {
+		recovery = reasoningRecovery[0]
+	}
+	reasoningRecoveryWorkObserved := false
 	defer func() { resultErr = wrapOpenAIInvalidEncryptedContentError(resultErr, invalidEncryptedContent) }()
 	observer := upstreamResponseModelObserverFromContext(c)
 	if observer == nil {
@@ -407,6 +412,30 @@ func (s *OpenAIGatewayService) handleStreamingResponseWithReasoning(ctx context.
 	var processRawSSELine func(string, bool)
 	var processKeepaliveSSELine func(string, bool)
 	var keepaliveFilter openAIStreamKeepaliveFilter
+	// Ordinary HTTP can follow a bare error with a billable response.failed.
+	// Hold that error until its terminal/EOF; a stalled or ambiguous tail keeps
+	// the original failure instead of allowing an unproven replay. SmartWS has
+	// already inspected its bounded tail at the transport boundary.
+	var pendingReasoningError []byte
+	var reasoningTailTimer *time.Timer
+	var reasoningTailCh <-chan time.Time
+	reasoningTailFrames := 0
+	stopReasoningTail := func() {
+		if reasoningTailTimer != nil {
+			reasoningTailTimer.Stop()
+		}
+		reasoningTailCh = nil
+	}
+	defer stopReasoningTail()
+	restorePendingReasoningError := func() {
+		payload := pendingReasoningError
+		pendingReasoningError = nil
+		stopReasoningTail()
+		recovery = nil
+		pendingSSEEventType = "error"
+		processRawSSELine("data: "+string(payload), false)
+		processRawSSELine("", true)
+	}
 	finalizeStream := func() (*openaiStreamingResult, error) {
 		for _, line := range earlyControlFilter.Finish() {
 			processKeepaliveSSELine(line, true)
@@ -414,6 +443,13 @@ func (s *OpenAIGatewayService) handleStreamingResponseWithReasoning(ctx context.
 		if len(keepaliveFilter.lines) > 0 {
 			// EOF dispatches the final SSE event even without a trailing blank line.
 			processKeepaliveSSELine("", true)
+		}
+		if len(pendingReasoningError) > 0 {
+			if signal := recovery.rejection(c, pendingReasoningError, reasoningRecoveryWorkObserved); signal != nil {
+				streamEarlyErr = signal
+			} else {
+				restorePendingReasoningError()
+			}
 		}
 		if streamEarlyErr != nil {
 			return resultWithUsage(), streamEarlyErr
@@ -463,6 +499,11 @@ func (s *OpenAIGatewayService) handleStreamingResponseWithReasoning(ctx context.
 	handleScanErr := func(scanErr error) (*openaiStreamingResult, error, bool) {
 		if scanErr == nil {
 			return nil, nil, false
+		}
+		if len(pendingReasoningError) > 0 {
+			restorePendingReasoningError()
+			result, err := finalizeStream()
+			return result, err, true
 		}
 		if errors.Is(scanErr, errOpenAIFirstOutputScannerLimit) && !firstOutputProgressObserved {
 			logger.LegacyPrintf("service.openai_gateway", "SSE token exceeded guarded first-output limit: account=%d limit=%d error=%v", account.ID, openAIFirstOutputStageMaxBytes+openAIFirstOutputScannerFramingAllowance, scanErr)
@@ -537,6 +578,45 @@ func (s *OpenAIGatewayService) handleStreamingResponseWithReasoning(ctx context.
 		if streamEarlyErr != nil {
 			return
 		}
+		if len(pendingReasoningError) > 0 {
+			if eventType, ok := extractOpenAISSEEventLine(line); ok {
+				pendingSSEEventType = eventType
+				return
+			}
+			data, ok := extractOpenAISSEDataLine(line)
+			if !ok {
+				return
+			}
+			payload := []byte(data)
+			eventType := effectiveOpenAISSEEventType(payload, pendingSSEEventType)
+			expectedID := smartWSResponseID(pendingReasoningError)
+			if expectedID == "" {
+				expectedID = responseID
+			}
+			tailID := smartWSResponseID(payload)
+			if expectedID != "" && tailID != "" && expectedID != tailID {
+				reasoningRecoveryWorkObserved = true
+			}
+			reasoningTailFrames++
+			if strings.TrimSpace(data) == "[DONE]" {
+				if signal := recovery.rejection(c, pendingReasoningError, reasoningRecoveryWorkObserved); signal != nil {
+					streamEarlyErr = signal
+					return
+				}
+			} else if eventType == "response.failed" {
+				if signal := recovery.rejection(c, payload, reasoningRecoveryWorkObserved); signal != nil {
+					streamEarlyErr = signal
+					return
+				}
+			} else if reasoningTailFrames < 8 && !reasoningRecoveryWorkObserved && eventType != "response.created" && openAIStreamEventIsMetadata(eventType) &&
+				!openAIReasoningRecoveryFrameHasWork(payload, eventType) && !isOpenAIContentPolicyRejection(payload) {
+				return
+			}
+			restorePendingReasoningError()
+			// The pending tail's event line was withheld too. Restore it before
+			// letting the ordinary formatter retain the tail's usage/output.
+			processRawSSELine("event: "+eventType, false)
+		}
 		if eventType, ok := extractOpenAISSEEventLine(line); ok {
 			pendingSSEEventType = eventType
 			eventType = strings.TrimSpace(eventType)
@@ -546,6 +626,14 @@ func (s *OpenAIGatewayService) handleStreamingResponseWithReasoning(ctx context.
 		if data, ok := extractOpenAISSEDataLine(line); ok {
 			dataBytes := []byte(data)
 			eventType := effectiveOpenAISSEEventType(dataBytes, pendingSSEEventType)
+			if eventType == "error" && !smartWSHasDispatched(c) {
+				if signal := recovery.rejection(c, dataBytes, reasoningRecoveryWorkObserved); signal != nil {
+					pendingReasoningError = append([]byte(nil), dataBytes...)
+					reasoningTailTimer = time.NewTimer(200 * time.Millisecond)
+					reasoningTailCh = reasoningTailTimer.C
+					return
+				}
+			}
 			if codexFailureTerminal && sawBareError && !sawResponseFailed &&
 				(eventType == "response.completed" || eventType == "response.done") {
 				// A later successful terminal is authoritative over a pending bare
@@ -562,6 +650,9 @@ func (s *OpenAIGatewayService) handleStreamingResponseWithReasoning(ctx context.
 				suppressCurrentEvent = true
 			}
 			observer.ObserveOpenAI(dataBytes, eventType)
+			if recovery != nil && openAIReasoningRecoveryFrameHasWork(dataBytes, eventType) {
+				reasoningRecoveryWorkObserved = true
+			}
 			// 初始上游 data 的 type 只解析一次：原始值保持终止事件的精确匹配，规范化值供后续分支复用。
 			if openAIStreamEventIsTerminalWithType(data, eventType) {
 				sawTerminalEvent = true
@@ -611,6 +702,12 @@ func (s *OpenAIGatewayService) handleStreamingResponseWithReasoning(ctx context.
 					})
 				}
 				outputStarted := openAIStreamClientOutputStarted(c, clientOutputStarted)
+				if !outputStarted && !cyberHit {
+					if signal := recovery.rejection(c, dataBytes, reasoningRecoveryWorkObserved); signal != nil {
+						streamEarlyErr = signal
+						return
+					}
+				}
 				if !outputStarted && !cyberHit {
 					if compactErr := newOpenAICompactFallbackSignal(c, dataBytes, failedMessage); compactErr != nil {
 						sawFailedEvent = true
@@ -918,7 +1015,7 @@ func (s *OpenAIGatewayService) handleStreamingResponseWithReasoning(ctx context.
 	}
 
 	// 无超时/无 keepalive 的常见路径走同步扫描，减少 goroutine 与 channel 开销。
-	if streamInterval <= 0 && keepaliveInterval <= 0 && firstOutputTimeout <= 0 {
+	if streamInterval <= 0 && keepaliveInterval <= 0 && firstOutputTimeout <= 0 && recovery == nil {
 		defer putSSEScannerBuf64K(scanBuf)
 		for documentScanner.Scan() {
 			processSSELine(documentScanner.Text(), true)
@@ -1078,6 +1175,11 @@ func (s *OpenAIGatewayService) handleStreamingResponseWithReasoning(ctx context.
 			return resultWithUsage(), fmt.Errorf("stream data interval timeout")
 
 		case <-firstOutputCh:
+			if len(pendingReasoningError) > 0 {
+				restorePendingReasoningError()
+				_ = resp.Body.Close()
+				return finalizeStream()
+			}
 			if firstOutputProgressObserved {
 				stopFirstOutputTimer()
 				continue
@@ -1095,6 +1197,11 @@ func (s *OpenAIGatewayService) handleStreamingResponseWithReasoning(ctx context.
 				startTime, originalModel, reasoningEffort,
 				firstOutputTimeout, "semantic_output", resp.Header,
 			)
+
+		case <-reasoningTailCh:
+			restorePendingReasoningError()
+			_ = resp.Body.Close()
+			return finalizeStream()
 
 		case <-keepaliveCh:
 			if clientDisconnected || failureDelivered {

@@ -382,6 +382,7 @@ type smartWSDispatch struct {
 	httpPreOutputRecovery bool
 	transportFailure      atomic.Bool
 	replayUnsafe          atomic.Bool
+	reasoningReplayUnsafe atomic.Bool
 	readTimeout           time.Duration
 	readFailure           atomic.Pointer[smartws.SentError]
 }

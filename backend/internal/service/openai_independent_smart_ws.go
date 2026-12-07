@@ -85,6 +85,7 @@ func (s *OpenAIGatewayService) tryIndependentSmartWS(c *gin.Context, req *http.R
 			if uncertainTail {
 				dispatch.accepted.Store(true)
 				dispatch.replayUnsafe.Store(true)
+				dispatch.reasoningReplayUnsafe.Store(true)
 			}
 			first = dispatch.failurePayload(first)
 			wire := first
@@ -111,6 +112,7 @@ func (s *OpenAIGatewayService) tryIndependentSmartWS(c *gin.Context, req *http.R
 				// A mislabeled tool/output frame is not permission to replay.
 				dispatch.accepted.Store(true)
 				dispatch.replayUnsafe.Store(true)
+				dispatch.reasoningReplayUnsafe.Store(true)
 			}
 			dispatch.observe(c, payload)
 			observation.event(payload)

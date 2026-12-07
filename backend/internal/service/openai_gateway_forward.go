@@ -813,9 +813,12 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 	}
 	lineageEntryBody := body
 	lineageSessionHash := ""
+	streamReasoningRecovery := reqStream && openAIReasoningRecoveryRoute(c, account)
 	if stateStore := s.getOpenAIWSStateStore(); stateStore != nil && stateStore.HasAnySessionInvalidEncryptedContent() {
 		lineageSessionHash = s.GenerateSessionHash(c, body)
-		if invalidDigests := stateStore.GetSessionInvalidEncryptedContentDigests(lineageGroupID, lineageSessionHash); !forcedHTTPWS && len(invalidDigests) > 0 {
+		// Streaming recovery requires a rejection from this selected account.
+		// A group/session digest from another workspace cannot invalidate input.
+		if invalidDigests := stateStore.GetSessionInvalidEncryptedContentDigests(lineageGroupID, lineageSessionHash); !forcedHTTPWS && !streamReasoningRecovery && len(invalidDigests) > 0 {
 			strippedBody, strippedCount := encryptedScope.stripSessionInvalidEncryptedContentLogged(
 				body, invalidDigests, "invalid_encrypted_lineage_strip", account.ID, 0,
 			)
@@ -1114,6 +1117,21 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 	agentTaskRecoveryTried := false
 	rejectedFieldRetryState := openAIResponsesRejectedFieldRetryStateForRequest(c, body)
 	for {
+		var reasoningRecovery *openAIReasoningRecoveryAttempt
+		if streamReasoningRecovery && !gjson.GetBytes(originalRequest, "background").Bool() &&
+			strings.TrimSpace(gjson.GetBytes(originalRequest, "previous_response_id").String()) == "" {
+			reasoningRecovery = newOpenAIReasoningRecoveryAttempt(c, account, body, httpInvalidEncryptedContentRetryTried)
+		}
+		retryRejectedReasoning := func(signal *openAIReasoningRecoverySignal) {
+			body = signal.body
+			reqBody = nil
+			requestView = newOpenAIRequestView(body)
+			httpInvalidEncryptedContentRetryTried = true
+			rejectedFieldRetryState.remember(body)
+			finishSmartWSObservation(c, nil, signal)
+			resetOpenAIReasoningRecoveryAttempt(c)
+			logger.LegacyPrintf("service.openai_gateway", "[OpenAI] Retrying rejected encrypted reasoning once before output (account_id=%d reasoning_items=%d)", account.ID, signal.removed)
+		}
 		// Build upstream request
 		upstreamCtx, releaseUpstreamCtx := openAIAccountUpstreamContext(ctx, account)
 		var headerGuard *openAIFirstOutputHeaderGuard
@@ -1186,6 +1204,12 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 		if resp.StatusCode >= 300 && (isOpenAIHTTPWSResponse(resp) || smartWSHasDispatched(c)) {
 			payload := s.readUpstreamErrorBody(resp, account)
 			_ = resp.Body.Close()
+			if resp.StatusCode == http.StatusBadRequest {
+				if signal := reasoningRecovery.rejection(c, payload, false); signal != nil {
+					retryRejectedReasoning(signal)
+					continue
+				}
+			}
 			return smartWSHTTPFailureResult(resp, payload, body, originalModel, upstreamModel, reqStream, startTime), s.writeSmartWSHTTPError(c, account, resp, payload, upstreamModel)
 		}
 		if resp.StatusCode >= 400 {
@@ -1199,6 +1223,12 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 			// Explicit policy refusals take precedence over all compatibility retries.
 			if isOpenAIContentPolicyRejection(respBody) {
 				return s.handleErrorResponse(ctx, resp, c, account, body, upstreamModel)
+			}
+			if resp.StatusCode == http.StatusBadRequest {
+				if signal := reasoningRecovery.rejection(c, respBody, false); signal != nil {
+					retryRejectedReasoning(signal)
+					continue
+				}
 			}
 			upstreamMsg := strings.TrimSpace(extractUpstreamErrorMessage(respBody))
 			upstreamMsg = sanitizeUpstreamErrorMessage(upstreamMsg)
@@ -1218,7 +1248,9 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 					strings.Contains(upstreamMsg, "The encrypted content") &&
 					strings.Contains(upstreamMsg, "could not be verified") &&
 					strings.Contains(upstreamMsg, "could not be decrypted or parsed"))
-			if !httpInvalidEncryptedContentRetryTried && resp.StatusCode == http.StatusBadRequest && invalidEncryptedContentError {
+			// Streaming Responses use the narrower recovery above, including its
+			// continuation/usage exclusions. Keep the non-streaming legacy policy.
+			if !streamReasoningRecovery && !httpInvalidEncryptedContentRetryTried && resp.StatusCode == http.StatusBadRequest && invalidEncryptedContentError {
 				decoded, decodeErr := ensureReqBody()
 				if decodeErr != nil {
 					return nil, decodeErr
@@ -1329,8 +1361,14 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 		var responseErr error
 		clientDisconnected := false
 		if reqStream {
-			streamResult, err := s.handleStreamingResponseWithReasoning(ctx, resp, c, account, startTime, originalModel, upstreamModel, reasoningEffortValue)
+			streamResult, err := s.handleStreamingResponseWithReasoning(ctx, resp, c, account, startTime, originalModel, upstreamModel, reasoningEffortValue, reasoningRecovery)
 			if err != nil {
+				var reasoningSignal *openAIReasoningRecoverySignal
+				if errors.As(err, &reasoningSignal) {
+					_ = resp.Body.Close()
+					retryRejectedReasoning(reasoningSignal)
+					continue
+				}
 				// Return reset recovery to the handler's shared retry counter. Never
 				// add an invisible attempt or bypass SmartWS's dispatch/usage policy.
 				var resetFailoverErr *UpstreamFailoverError

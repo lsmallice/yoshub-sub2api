@@ -68,6 +68,9 @@ func (d *smartWSDispatch) observe(c *gin.Context, payload []byte) {
 	// acceptance. Empty message/reasoning scaffolding is still pre-output;
 	// tool starts, opaque content and any usage object must prevent replay.
 	typ := gjson.GetBytes(payload, "type").String()
+	if !d.reasoningReplayUnsafe.Load() && openAIReasoningRecoveryFrameHasWork(payload, typ) {
+		d.reasoningReplayUnsafe.Store(true)
+	}
 	if d.httpPreOutputRecovery && !d.replayUnsafe.Load() {
 		if gjson.GetBytes(payload, "response.usage").IsObject() || gjson.GetBytes(payload, "usage").IsObject() ||
 			gjson.GetBytes(payload, "response.output.#").Int() > 0 || gjson.GetBytes(payload, "output.#").Int() > 0 ||
