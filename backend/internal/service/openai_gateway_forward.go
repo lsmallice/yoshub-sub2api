@@ -20,6 +20,7 @@ import (
 
 // Forward forwards request to OpenAI API
 func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, account *Account, body []byte) (result *OpenAIForwardResult, returnErr error) {
+	c.Set(openAIRequestErrorKey, false)
 	originalRequest := body
 	defer func() {
 		result, returnErr = s.finalizeSmartWSHTTPFailure(c, account, originalRequest, result, returnErr)
@@ -28,6 +29,7 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 		}
 		returnErr = stopSmartWSReplay(c, returnErr)
 		finishSmartWSObservation(c, result, returnErr)
+		returnErr = wrapOpenAIRequestFailure(c, returnErr)
 	}()
 	s.beginAccountRiskModelObservation(ctx, c, account)
 	setOpenAIResponseServiceTier(c, nil)

@@ -223,6 +223,7 @@ func TestRetryLoop_ErrorPolicy_TempUnschedulable(t *testing.T) {
 		svc := &AntigravityGatewayService{rateLimitService: rlSvc}
 
 		account := tempRulesAccount([]any{overloadedRule})
+		account.Type = AccountTypeAPIKey
 		p := newRetryParams(account, upstream, func(_ context.Context, _ string, _ *Account, _ int, _ http.Header, _ []byte, _ string, _ int64, _ string, _ bool) *handleModelRateLimitResult {
 			t.Error("handleError should not be called for temp unschedulable")
 			return nil
@@ -246,6 +247,7 @@ func TestRetryLoop_ErrorPolicy_TempUnschedulable(t *testing.T) {
 		svc := &AntigravityGatewayService{rateLimitService: rlSvc}
 
 		account := tempRulesAccount([]any{rateLimitRule})
+		account.Type = AccountTypeAPIKey
 		p := newRetryParams(account, upstream, func(_ context.Context, _ string, _ *Account, _ int, _ http.Header, _ []byte, _ string, _ int64, _ string, _ bool) *handleModelRateLimitResult {
 			t.Error("handleError should not be called for temp unschedulable")
 			return nil

@@ -96,6 +96,7 @@ func (s *OpenAIGatewayService) ForwardAsChatCompletions(
 	promptCacheKey string,
 	defaultMappedModel string,
 ) (result *OpenAIForwardResult, returnErr error) {
+	c.Set(openAIRequestErrorKey, false)
 	defer func() {
 		result, returnErr = s.finalizeSmartWSHTTPFailure(c, account, body, result, returnErr)
 		if result != nil {
@@ -103,6 +104,7 @@ func (s *OpenAIGatewayService) ForwardAsChatCompletions(
 		}
 		returnErr = stopSmartWSReplay(c, returnErr)
 		finishSmartWSObservation(c, result, returnErr)
+		returnErr = wrapOpenAIRequestFailure(c, returnErr)
 	}()
 	return s.forwardAsChatCompletions(ctx, c, account, body, promptCacheKey, defaultMappedModel, false)
 }

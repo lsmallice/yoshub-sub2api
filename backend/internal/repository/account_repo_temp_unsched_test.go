@@ -25,6 +25,8 @@ func TestAccountRepository_SetTempUnschedulable_NoRowsAffectedDoesNotWriteOutbox
 	require.NoError(t, err)
 	require.Len(t, exec.execQueries, 1)
 	require.Contains(t, exec.execQueries[0], "UPDATE accounts")
+	require.Contains(t, exec.execQueries[0], "AND type <> $4")
+	require.Equal(t, service.AccountTypeOAuth, exec.execArgs[0][3])
 	require.NotContains(t, strings.Join(exec.execQueries, "\n"), "scheduler_outbox")
 }
 
@@ -83,20 +85,7 @@ func TestAccountRepository_GrokCredentialConditionalMutationsAreEligibleAndAtomi
 
 		require.NoError(t, err)
 		require.False(t, updated)
-		require.Len(t, exec.execQueries, 1)
-		normalized := normalizeSQLWhitespace(exec.execQueries[0])
-		require.Contains(t, normalized, "WITH updated AS ( UPDATE accounts AS a")
-		require.Contains(t, normalized, "a.schedulable IS TRUE")
-		require.Contains(t, normalized, "a.temp_unschedulable_until IS NULL OR a.temp_unschedulable_until <= NOW()")
-		require.Contains(t, normalized, "a.rate_limit_reset_at IS NULL OR a.rate_limit_reset_at <= NOW()")
-		require.Contains(t, normalized, "a.overload_until IS NULL OR a.overload_until <= NOW()")
-		require.Contains(t, normalized, "a.credentials = $7::jsonb")
-		require.Contains(t, normalized, "a.proxy_id IS NOT DISTINCT FROM $8")
-		require.Contains(t, normalized, "INSERT INTO scheduler_outbox")
-		require.Len(t, exec.execArgs[0], 9)
-		require.Equal(t, snapshot.CredentialsJSON, exec.execArgs[0][6])
-		require.Equal(t, &proxyID, exec.execArgs[0][7])
-		require.Equal(t, service.SchedulerOutboxEventAccountChanged, exec.execArgs[0][8])
+		require.Empty(t, exec.execQueries)
 	})
 }
 
@@ -129,6 +118,12 @@ func TestAccountRepository_GrokCredentialCommitCarriesOutboxAcrossCallerCancella
 			updated, err := tt.mutate(ctx, repo)
 
 			require.NoError(t, err)
+			if tt.name == "transient" {
+				require.False(t, updated)
+				require.Empty(t, exec.execQueries)
+				cancel()
+				return
+			}
 			require.True(t, updated)
 			require.ErrorIs(t, ctx.Err(), context.Canceled)
 			require.Len(t, exec.execQueries, 1, "state update and scheduler outbox must share one atomic SQL statement")
@@ -211,7 +206,7 @@ func TestAccountRepository_SetGrokOAuthRefreshErrorIfCredentialsUnchanged_UsesAt
 	require.Len(t, exec.execArgs[0], 9)
 }
 
-func TestAccountRepository_SetGrokOAuthRefreshTempUnschedulableIfCredentialsUnchanged_UsesAttemptCredentialsAndProxy(t *testing.T) {
+func TestAccountRepository_SetGrokOAuthRefreshTempUnschedulableIfCredentialsUnchanged_DisabledForOAuth(t *testing.T) {
 	exec := &recordingSQLExecutor{result: rowsAffectedResult(0)}
 	repo := newAccountRepositoryWithSQL(nil, exec, nil)
 	proxyID := int64(19)
@@ -227,14 +222,7 @@ func TestAccountRepository_SetGrokOAuthRefreshTempUnschedulableIfCredentialsUnch
 
 	require.NoError(t, err)
 	require.False(t, applied)
-	require.Len(t, exec.execQueries, 1)
-	normalized := normalizeSQLWhitespace(exec.execQueries[0])
-	require.Contains(t, normalized, "credentials = $7::jsonb")
-	require.Contains(t, normalized, "proxy_id IS NOT DISTINCT FROM $8")
-	require.Contains(t, normalized, "a.temp_unschedulable_until IS NULL OR a.temp_unschedulable_until < $1")
-	require.Len(t, exec.execArgs[0], 9)
-	require.Equal(t, &proxyID, exec.execArgs[0][7])
-	require.Contains(t, normalized, "INSERT INTO scheduler_outbox")
+	require.Empty(t, exec.execQueries)
 }
 
 func TestAccountRepository_UpdateGrokOAuthCredentialsIfUnchanged_UsesExactAttemptStateAndAtomicOutbox(t *testing.T) {

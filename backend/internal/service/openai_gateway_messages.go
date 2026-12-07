@@ -33,8 +33,10 @@ func (s *OpenAIGatewayService) ForwardAsAnthropic(
 	promptCacheKey string,
 	defaultMappedModel string,
 ) (result *OpenAIForwardResult, returnErr error) {
+	c.Set(openAIRequestErrorKey, false)
 	requestedTier := requestedOpenAIServiceTier(body)
 	defer func() {
+		returnErr = wrapOpenAIRequestFailure(c, returnErr)
 		if result != nil {
 			result.RequestedServiceTier = requestedTier
 		}

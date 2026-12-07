@@ -63,6 +63,10 @@ func smartWSHTTPFailureResult(resp *http.Response, payload, request []byte, mode
 // Request-level policy failures must never disable a credential. Semantic 429
 // events still retain the upstream reset time, even though replay is forbidden.
 func (s *OpenAIGatewayService) handleSmartWSFailureSideEffects(ctx context.Context, c *gin.Context, account *Account, model string, headers http.Header, payload []byte) bool {
+	if isOpenAIDeterministicRequestError(0, payload) {
+		markOpenAIRequestError(c, 400, payload)
+		return true
+	}
 	var usage OpenAIUsage
 	parseOpenAIWSResponseUsageFromCompletedEvent(payload, &usage)
 	if markOpenAICyberPolicyEvent(c, payload, http.StatusOK, &usage) {
@@ -556,6 +560,10 @@ func smartWSUncertainError(err error) error {
 func smartWSStopFailure(status int, body []byte, headers http.Header) *UpstreamFailoverError {
 	status = openAIConcurrentRequestStatus(status, body)
 	failure := &UpstreamFailoverError{StatusCode: status, ResponseBody: body, ResponseHeaders: headers, NextAccountAction: NextAccountStop}
+	if isOpenAIDeterministicRequestError(status, body) {
+		failure.Scope, failure.Reason = GatewayFailureScopeRequest, openAIRequestErrorReason
+		failure.StatusCode, failure.ClientStatusCode = 400, 400
+	}
 	if hit, code, _ := detectOpenAICyberPolicy(body); hit {
 		failure.Scope = GatewayFailureScopeRequest
 		failure.Reason = GatewayFailureReason(code)

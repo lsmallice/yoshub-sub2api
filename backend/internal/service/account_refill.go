@@ -533,7 +533,7 @@ func evaluateAccountRefill(c AccountRefillConfig, accounts []Account, loads map[
 		switch {
 		case row.SourceExpiresAt != nil && !row.SourceExpiresAt.After(now):
 			row.State = "expired"
-		case !a.IsActive() || !a.Schedulable || a.isSchedulingExpired(now) || (a.OverloadUntil != nil && now.Before(*a.OverloadUntil)) || (a.RateLimitResetAt != nil && now.Before(*a.RateLimitResetAt)) || (a.TempUnschedulableUntil != nil && now.Before(*a.TempUnschedulableUntil)):
+		case !a.IsActive() || !a.Schedulable || a.isSchedulingExpired(now) || (a.OverloadUntil != nil && now.Before(*a.OverloadUntil)) || (a.RateLimitResetAt != nil && now.Before(*a.RateLimitResetAt)) || a.HasActiveTempUnschedulable(now):
 			row.State = "unavailable"
 		case quotaLow:
 			row.State = "quota_low"

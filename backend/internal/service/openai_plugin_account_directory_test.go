@@ -66,7 +66,7 @@ func TestListPluginAccounts_ScopeAndSchedulable(t *testing.T) {
 
 	// Host-authoritative schedulable decision.
 	assert.True(t, got[1].Schedulable, "active oauth is schedulable")
-	assert.False(t, got[2].Schedulable, "temp-unschedulable account is not schedulable")
+	assert.True(t, got[2].Schedulable, "legacy temporary state does not block OAuth")
 	assert.False(t, got[3].Schedulable, "rate-limited account is not schedulable")
 
 	// Metadata carries readable info (incl. Extra) but NEVER the raw Credentials blob.

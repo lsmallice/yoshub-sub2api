@@ -660,7 +660,7 @@ func TestOpenAIModelTempUnschedulable_WriteFailureDoesNotRuntimeBlockWholeAccoun
 	require.Len(t, repo.modelRateLimitCalls, 1)
 }
 
-func TestOpenAIOAuth429_MatchingModelTempRuleAvoidsAccountRuntimeBlock(t *testing.T) {
+func TestOpenAIOAuth429_IgnoresCustomTempRuleAndKeepsQuotaHandling(t *testing.T) {
 	repo := &modelNotFoundAccountRepoStub{}
 	svc := &OpenAIGatewayService{
 		rateLimitService: &RateLimitService{accountRepo: repo},
@@ -684,10 +684,9 @@ func TestOpenAIOAuth429_MatchingModelTempRuleAvoidsAccountRuntimeBlock(t *testin
 		"gpt-5.4",
 	)
 
-	require.True(t, shouldDisable)
-	require.False(t, svc.isOpenAIAccountRuntimeBlocked(account))
-	require.Len(t, repo.modelRateLimitCalls, 1)
-	require.Equal(t, "gpt-5.4", repo.modelRateLimitCalls[0].scope)
+	require.False(t, shouldDisable)
+	require.Empty(t, repo.modelRateLimitCalls)
+	require.Zero(t, repo.tempCalls)
 }
 
 func TestOpenAIOAuth429_NonmatchingModelTempRuleKeepsAccountRuntimeBlock(t *testing.T) {
@@ -790,7 +789,7 @@ func TestRuntimeBlockConditionalClearSkipsNewerGeneration(t *testing.T) {
 	require.False(t, svc.isOpenAIAccountRuntimeBlocked(account))
 }
 
-func TestRuntimeBlockKeepsActivePersistedCooldown(t *testing.T) {
+func TestRuntimeBlockDropsLegacyOAuthTempPause(t *testing.T) {
 	svc := &OpenAIGatewayService{}
 	until := time.Now().Add(30 * time.Minute)
 	account := &Account{
@@ -802,8 +801,8 @@ func TestRuntimeBlockKeepsActivePersistedCooldown(t *testing.T) {
 		TempUnschedulableUntil: &until,
 	}
 	svc.BlockAccountScheduling(account, until, "grok payment required")
-	require.True(t, svc.isOpenAIAccountRequestRuntimeBlocked(account, "grok-3"))
-	require.True(t, svc.isOpenAIAccountRuntimeBlocked(account))
+	require.False(t, svc.isOpenAIAccountRequestRuntimeBlocked(account, "grok-3"))
+	require.False(t, svc.isOpenAIAccountRuntimeBlocked(account))
 }
 
 func TestShouldStopOpenAIOAuth429Failover_AfterBoundedFullWindows(t *testing.T) {

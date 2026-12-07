@@ -63,6 +63,28 @@ func TestAccountRiskCustomMatchingValidationAndDisabledDefault(t *testing.T) {
 	require.NoError(t, c.Validate())
 }
 
+func TestRequestErrorContractCustomRulesDoNotStopAccount(t *testing.T) {
+	risk, store, accounts, _, _ := riskHarness()
+	config := &store.state.Rules[7].Config
+	config.CustomErrorEnabled, config.CustomErrorThreshold = true, 1
+	config.CustomErrorRules = []AccountRiskErrorMatch{{Status: 400}, {Keyword: "image"}}
+	risk.counter429 = &risk429TestCounter{}
+	gw := &OpenAIGatewayService{accountRisk: risk}
+	a := &accounts.pool[0]
+	payload := []byte(`{"error":{"type":"invalid_request_error","message":"invalid image","status_code":400}}`)
+	for i := 0; i < 4; i++ {
+		resp := newJSONResponse(400, string(payload))
+		gw.observeRiskHTTP(context.Background(), a, resp)
+		_, err := io.ReadAll(resp.Body)
+		require.NoError(t, err)
+		require.NoError(t, resp.Body.Close())
+		gw.customRiskStream(context.Background(), a)(payload)
+		gw.observeRiskHandshake(context.Background(), a, 400, payload)
+	}
+	require.Empty(t, store.stopped)
+	require.Empty(t, store.state.Rules[7].Events)
+}
+
 func TestAccountRisk401LiveRetryWithRiskAndProbeDisabled(t *testing.T) {
 	risk, store, accounts, _, now := riskHarness()
 	r := store.state.Rules[7]

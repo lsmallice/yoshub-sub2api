@@ -159,7 +159,10 @@ func TestSmartWS_HTTPFallbackBusinessErrorDoesNotReplay(t *testing.T) {
 	_, err := s.Forward(c.Request.Context(), c, a, []byte(`{"model":"gpt-5.1","stream":true,"input":[{"type":"reasoning","encrypted_content":"keep-me"}]}`))
 	require.Error(t, err)
 	require.Equal(t, 1, transport.callCount)
-	require.JSONEq(t, payload, rec.Body.String())
+	require.Equal(t, "invalid_encrypted_content", gjson.Get(rec.Body.String(), "error.code").String())
+	require.Equal(t, "do not rewrite or resend", gjson.Get(rec.Body.String(), "error.message").String())
+	require.Equal(t, "invalid_request_error", gjson.Get(rec.Body.String(), "error.type").String())
+	require.EqualValues(t, 400, gjson.Get(rec.Body.String(), "error.status_code").Int())
 	require.Contains(t, string(transport.bodies[0]), "keep-me")
 	var failure *UpstreamFailoverError
 	require.ErrorAs(t, err, &failure)

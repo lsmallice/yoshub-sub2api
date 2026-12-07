@@ -3388,7 +3388,7 @@ func newCodexModels401TestService(repo AccountRepository) *OpenAIGatewayService 
 	return s
 }
 
-func TestFetchCodexModelsManifestOAuth401MarksAccountUnschedulable(t *testing.T) {
+func TestFetchCodexModelsManifestOAuth401DoesNotTemporarilyPause(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusUnauthorized)
 		_, _ = w.Write([]byte(`{"detail":{"message":"invalid token"}}`))
@@ -3407,9 +3407,9 @@ func TestFetchCodexModelsManifestOAuth401MarksAccountUnschedulable(t *testing.T)
 	_, err := s.FetchCodexModelsManifest(context.Background(), account, "0.137.0", "")
 	require.Error(t, err)
 	require.True(t, IsRetryableCodexModelsManifestError(err), "manifest 401 should allow account failover")
-	require.Equal(t, 1, repo.setTempUnschedCalls, "OAuth 401 should temp-unschedule the account")
+	require.Zero(t, repo.setTempUnschedCalls)
 	require.Equal(t, 0, repo.setErrorCalls)
-	require.True(t, s.isOpenAIAccountRuntimeBlocked(account), "account should be runtime-blocked after manifest 401")
+	require.False(t, s.isOpenAIAccountRuntimeBlocked(account))
 }
 
 func TestFetchCodexModelsManifestOAuth401TokenRevokedDisablesAccount(t *testing.T) {

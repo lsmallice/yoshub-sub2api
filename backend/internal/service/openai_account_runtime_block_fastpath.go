@@ -99,6 +99,9 @@ func (s *OpenAIGatewayService) handleOpenAIAccountUpstreamError(ctx context.Cont
 		statusCode = openAIConcurrentRequestStatus(statusCode, responseBody)
 		responseBody = openAIConcurrentRequestClientBody(responseBody)
 	}
+	if isOpenAIDeterministicRequestError(statusCode, responseBody) {
+		return false
+	}
 	if isOpenAIContentPolicyRejection(responseBody) {
 		return false
 	}
@@ -472,7 +475,7 @@ func openAIAccountModelTransientModel(canonicalModel string) string {
 }
 
 func (s *OpenAIGatewayService) recordOpenAIAccountModelTransientFailure(account *Account, canonicalModel string, now time.Time) openAIAccountModelTransientDecision {
-	if s == nil || account == nil {
+	if s == nil || !account.AllowsTempUnschedulable() {
 		return openAIAccountModelTransientDecision{}
 	}
 	state := s.getOpenAIAccountModelTransientState()
@@ -491,7 +494,7 @@ func (s *OpenAIGatewayService) clearOpenAIAccountModelTransientState(accountID i
 }
 
 func (s *OpenAIGatewayService) isOpenAIAccountModelRuntimeBlocked(account *Account, requestedModel string) bool {
-	if s == nil || account == nil {
+	if s == nil || !account.AllowsTempUnschedulable() {
 		return false
 	}
 	state := s.getOpenAIAccountModelTransientState()
@@ -507,7 +510,7 @@ func accountPersistedSchedulingCooldownActive(account *Account) bool {
 		return false
 	}
 	now := time.Now()
-	if account.TempUnschedulableUntil != nil && now.Before(*account.TempUnschedulableUntil) {
+	if account.HasActiveTempUnschedulable(now) {
 		return true
 	}
 	if account.RateLimitResetAt != nil && now.Before(*account.RateLimitResetAt) {

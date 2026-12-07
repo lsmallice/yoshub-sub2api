@@ -1027,7 +1027,7 @@ var (
 				AND (a.expires_at IS NULL OR ` + aliasedAccountSchedulingExpirySQL("a") + ` > NOW() OR a.auto_pause_on_expired = FALSE)
 				AND (a.rate_limit_reset_at IS NULL OR a.rate_limit_reset_at <= NOW())
 				AND (a.overload_until IS NULL OR a.overload_until <= NOW())
-				AND (a.temp_unschedulable_until IS NULL OR a.temp_unschedulable_until <= NOW())`
+				AND (a.type = 'oauth' OR a.temp_unschedulable_until IS NULL OR a.temp_unschedulable_until <= NOW())`
 
 	// 这里沿用历史字段名 RateLimitedAccountCount，但统计的是会让账号暂时退出调度的时间窗口。
 	groupAccountTemporarilyLimitedSQL = `a.deleted_at IS NULL
@@ -1037,7 +1037,7 @@ var (
 				AND (
 					a.rate_limit_reset_at > NOW() OR
 					a.overload_until > NOW() OR
-					a.temp_unschedulable_until > NOW()
+					(a.type <> 'oauth' AND a.temp_unschedulable_until > NOW())
 				)`
 )
 

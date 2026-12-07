@@ -51,7 +51,7 @@ func (s *OpsService) GetAccountAvailabilityStats(ctx context.Context, platformFi
 		}
 
 		isTempUnsched := false
-		if acc.TempUnschedulableUntil != nil && now.Before(*acc.TempUnschedulableUntil) {
+		if acc.HasActiveTempUnschedulable(now) {
 			isTempUnsched = true
 		}
 

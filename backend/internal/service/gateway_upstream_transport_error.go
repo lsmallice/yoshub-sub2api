@@ -94,7 +94,7 @@ func (s *GatewayService) tempUnscheduleTransportError(ctx context.Context, accou
 // shared by every forward path whose scheduler reads the persisted
 // temp-unschedulable state (Anthropic/Bedrock and Gemini).
 func tempUnscheduleAccountForTransportError(ctx context.Context, repo AccountRepository, account *Account, safeErr string) {
-	if account == nil || repo == nil {
+	if !account.AllowsTempUnschedulable() || repo == nil {
 		return
 	}
 	until := time.Now().Add(gatewayTransportErrorTempUnschedDuration)

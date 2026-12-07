@@ -155,7 +155,7 @@ func TestSmartWSFallbackResponseBounds(t *testing.T) {
 				c, rec := forcedWSContext(t, "/v1/responses", 1, "response-bound")
 				_, err := svc.Forward(c.Request.Context(), c, account, []byte(`{"model":"gpt-5.1","input":"hello"}`))
 				require.Error(t, err)
-				assert.Equal(t, http.StatusBadGateway, rec.Code)
+				assert.Equal(t, http.StatusInternalServerError, rec.Code)
 				assert.True(t, json.Valid(rec.Body.Bytes()), "must not append SSE to an already written JSON error")
 				assert.Contains(t, rec.Body.String(), smartWSUncertainCode)
 				assert.Equal(t, 1, transport.callCount)

@@ -317,6 +317,9 @@ func (s *OpenAIGatewayService) shouldFailoverUpstreamError(statusCode int) bool 
 
 func (s *OpenAIGatewayService) shouldFailoverOpenAIUpstreamResponse(account *Account, statusCode int, upstreamMsg string, upstreamBody []byte) bool {
 	statusCode = openAIConcurrentRequestStatus(statusCode, upstreamBody)
+	if isOpenAIDeterministicRequestError(statusCode, upstreamBody) {
+		return false
+	}
 	if isOpenAICyberAccessDenied(statusCode, upstreamBody) {
 		return false
 	}
@@ -628,6 +631,7 @@ func (s *OpenAIGatewayService) handleErrorResponse(
 		resultErr = wrapOpenAIInvalidEncryptedContentError(resultErr, resp.StatusCode == http.StatusBadRequest && isOpenAIInvalidEncryptedContentResponse(body, extractUpstreamErrorMessage(body)))
 	}()
 	body = s.redactAgentIdentitySensitiveBody(ctx, account, body)
+	markOpenAIRequestError(c, resp.StatusCode, body)
 	if isOpenAICyberAccessDenied(resp.StatusCode, body) {
 		return nil, writeOpenAICyberAccessDenied(c, account, resp, body, nil)
 	}

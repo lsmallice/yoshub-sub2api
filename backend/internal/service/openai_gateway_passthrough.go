@@ -766,6 +766,9 @@ func stripOpenAILegacyResponsesBeta(headers http.Header) {
 
 func shouldFailoverOpenAIPassthroughResponse(account *Account, statusCode int, responseBody []byte) bool {
 	statusCode = openAIConcurrentRequestStatus(statusCode, responseBody)
+	if isOpenAIDeterministicRequestError(statusCode, responseBody) {
+		return false
+	}
 	if isOpenAICyberAccessDenied(statusCode, responseBody) {
 		return false
 	}
@@ -1059,6 +1062,7 @@ func (s *OpenAIGatewayService) handleFailoverErrorResponsePassthrough(
 ) error {
 	resp.StatusCode = openAIConcurrentRequestStatus(resp.StatusCode, responseBody)
 	body := s.redactAgentIdentitySensitiveBody(ctx, account, responseBody)
+	markOpenAIRequestError(c, resp.StatusCode, body)
 
 	upstreamMsg := strings.TrimSpace(extractUpstreamErrorMessage(body))
 	upstreamMsg = sanitizeUpstreamErrorMessage(upstreamMsg)
@@ -1111,6 +1115,7 @@ func (s *OpenAIGatewayService) handleErrorResponsePassthrough(
 	resp.StatusCode = openAIConcurrentRequestStatus(resp.StatusCode, responseBody)
 	MarkResponseCommitted(c)
 	body := s.redactAgentIdentitySensitiveBody(ctx, account, responseBody)
+	markOpenAIRequestError(c, resp.StatusCode, body)
 	if isOpenAICyberAccessDenied(resp.StatusCode, body) {
 		return writeOpenAICyberAccessDenied(c, account, resp, body, nil)
 	}
@@ -1207,6 +1212,9 @@ func (s *OpenAIGatewayService) handleErrorResponsePassthrough(
 			upstreamMsg = openAISafetyPolicyMessage(cyberCode)
 		}
 		writeOpenAIPassthroughErrorEnvelope(c, resp.StatusCode, resp.Header, sanitizeOpenAIPassthroughClientErrorText(account, upstreamMsg))
+	} else if isOpenAIDeterministicRequestError(resp.StatusCode, body) {
+		writeOpenAIPassthroughStructuredErrorEnvelope(c, 400, resp.Header, body, account,
+			"invalid_request_error", upstreamMsg, openAIUpstreamClientErrorFallbackMessage)
 	} else if isOpenAIInvalidEncryptedContentError(resp.StatusCode, upstreamMsg, body) {
 		writeOpenAIPassthroughStructuredErrorEnvelope(
 			c,
@@ -1651,6 +1659,9 @@ func openAIStreamFailedEventSemanticStatus(payload []byte, message string) int {
 	if isOpenAIConcurrentRequestLimit(payload) {
 		return http.StatusServiceUnavailable
 	}
+	if isOpenAIDeterministicRequestError(0, payload) {
+		return http.StatusBadRequest
+	}
 	if isOpenAIInvalidEncryptedContentResponse(payload, message) {
 		return http.StatusBadRequest
 	}
@@ -1700,6 +1711,9 @@ func openAIStreamFailureStatus(payload []byte, message string) int {
 		return http.StatusBadGateway
 	}
 	semanticStatus := openAIStreamFailedEventSemanticStatus(payload, message)
+	if semanticStatus == http.StatusBadRequest && isOpenAIDeterministicRequestError(0, payload) {
+		return http.StatusBadRequest
+	}
 	switch semanticStatus {
 	case http.StatusUnauthorized, http.StatusForbidden, http.StatusTooManyRequests, 529:
 		return semanticStatus
@@ -1878,6 +1892,9 @@ func ApplyOpenAIStreamFailedFrameRule(c *gin.Context, failoverErr *UpstreamFailo
 }
 
 func openAIStreamFailedEventShouldFailover(payload []byte, message string) bool {
+	if isOpenAIDeterministicRequestError(0, payload) {
+		return false
+	}
 	if isOpenAIInvalidEncryptedContentResponse(payload, message) {
 		return false
 	}
@@ -1933,6 +1950,9 @@ func openAIStreamFailedEventShouldFailover(payload []byte, message string) bool 
 }
 
 func openAIStreamErrorEventShouldFailover(payload []byte, message string) bool {
+	if isOpenAIDeterministicRequestError(0, payload) {
+		return false
+	}
 	if isOpenAIInvalidEncryptedContentResponse(payload, message) {
 		return false
 	}
@@ -2002,6 +2022,9 @@ func (s *OpenAIGatewayService) handleOpenAIStreamTerminalAccountSideEffects(
 }
 
 func openAIStreamFailedEventRetryableOnSameAccount(account *Account, payload []byte, message string) bool {
+	if isOpenAIDeterministicRequestError(0, payload) {
+		return false
+	}
 	if account == nil {
 		return false
 	}
@@ -2035,6 +2058,7 @@ func (s *OpenAIGatewayService) recordOpenAIStreamUpstreamError(
 	}
 	statusCode := openAIStreamFailureStatus(payload, message)
 	detail := ""
+	markOpenAIRequestError(c, statusCode, payload)
 	if len(payload) > 0 && s != nil && s.cfg != nil && s.cfg.Gateway.LogUpstreamErrorBody {
 		maxBytes := s.cfg.Gateway.LogUpstreamErrorBodyMaxBytes
 		if maxBytes <= 0 {
@@ -2816,6 +2840,13 @@ func (s *OpenAIGatewayService) handlePassthroughSSEToJSON(resp *http.Response, c
 		}
 		if failoverErr := s.nonStreamingTerminalFailureFailover(c, resp, account, true, terminalType, terminalPayload, msg, mappedModel); failoverErr != nil {
 			return nil, failoverErr
+		}
+		if isOpenAIDeterministicRequestError(0, terminalPayload) {
+			var result *openaiNonStreamingResultPassthrough
+			if openAIUsageHasTokens(usage) {
+				result = &openaiNonStreamingResultPassthrough{OpenAIUsage: usage, usage: usage}
+			}
+			return result, s.writeOpenAINonStreamingRequestError(resp, c, account, terminalPayload, msg)
 		}
 		return nil, s.writeOpenAINonStreamingProtocolError(resp, c, msg)
 	}

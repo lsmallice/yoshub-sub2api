@@ -1268,6 +1268,7 @@ func (s *OpenAIGatewayService) proxyResponsesWebSocketV2Passthrough(
 		firstTurnStartedAt = hooks.InitialTurnStartedAt
 	}
 	failureAccountSideEffectsApplied := false
+	var requestErrorThisTurn atomic.Bool
 	relayResult, relayExit := openaiwsv2.RunEntry(openaiwsv2.EntryInput{
 		Ctx:                ctx,
 		ClientConn:         policyClientConn,
@@ -1301,6 +1302,10 @@ func (s *OpenAIGatewayService) proxyResponsesWebSocketV2Passthrough(
 				)
 			},
 			OnTurnComplete: func(turn openaiwsv2.RelayTurnResult) {
+				var turnErr error
+				if requestErrorThisTurn.Swap(false) {
+					turnErr = &openAIRequestFailure{cause: errors.New("upstream request rejected")}
+				}
 				turnNo := int(completedTurns.Add(1))
 				if hooks != nil && hooks.TurnStarted != nil && !turn.StartedAt.IsZero() {
 					hooks.TurnStarted(turnNo, turn.StartedAt)
@@ -1348,7 +1353,7 @@ func (s *OpenAIGatewayService) proxyResponsesWebSocketV2Passthrough(
 				)
 				if hooks != nil && hooks.AfterTurn != nil {
 					mergeSmartWSCyberPolicyUsage(c, &turnResult.Usage)
-					hooks.AfterTurn(turnNo, turnResult, nil)
+					hooks.AfterTurn(turnNo, turnResult, turnErr)
 				}
 			},
 			BeforeClientWrite: func(msgType coderws.MessageType, payload []byte) {
@@ -1404,6 +1409,9 @@ func (s *OpenAIGatewayService) proxyResponsesWebSocketV2Passthrough(
 				// Only a confirmed rejection before initial-turn acceptance can
 				// retry. Later turns and partially executed requests retain errors.
 				if account.Platform == PlatformOpenAI && (eventType == "error" || eventType == "response.failed") {
+					if isOpenAIDeterministicRequestError(0, payload) {
+						requestErrorThisTurn.Store(true)
+					}
 					if completedTurns.Load() == 0 && !wroteDownstream {
 						if retry := s.smartWSRetryableRejection(c, account, openAIHTTPWSEventErrorStatus(payload), handshakeHeaders, payload, false, capturedSessionModel); retry != nil {
 							return retry

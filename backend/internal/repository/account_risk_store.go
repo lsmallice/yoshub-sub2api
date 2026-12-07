@@ -329,6 +329,9 @@ func (s *accountRiskStore) Update(ctx context.Context, fn func(*service.AccountR
 		return true, nil
 	}
 	apply401 := func(groupID int64, source, owner *service.Account, reason string, until *time.Time) (bool, error) {
+		if until != nil && !owner.AllowsTempUnschedulable() {
+			return false, nil
+		}
 		token, _ := source.Extra[service.AccountRiskCapacityPauseExtraKey].(string)
 		// Lock the membership, source and credential owner through commit. A shadow
 		// may use its parent's credentials without sharing the parent's group.

@@ -112,7 +112,7 @@ func TestAccountRiskCapacityPassingProbeCannotUndoOtherChanges(t *testing.T) {
 				a.Extra["codex_5h_reset_at"] = now.Add(time.Hour).Format(time.RFC3339)
 			case "cooldown":
 				until := now.Add(time.Hour)
-				a.TempUnschedulableUntil = &until
+				a.RateLimitResetAt = &until
 			case "CAS":
 				store.cas = false
 			case "model mismatch":

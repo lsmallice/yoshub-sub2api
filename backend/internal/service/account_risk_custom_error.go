@@ -145,6 +145,9 @@ func (s *OpenAIGatewayService) customRiskStream(ctx context.Context, a *Account)
 		if !matchesCustomError(rules, status, message) {
 			return
 		}
+		if isOpenAIDeterministicRequestError(0, payload) {
+			return
+		}
 		once.Do(func() { s.observeRiskBurst(ctx, a, status, message, true, uuid.NewString(), observedAt) })
 	}
 }
@@ -161,7 +164,7 @@ func (s *OpenAIGatewayService) observeRiskHandshake(ctx context.Context, a *Acco
 		return
 	}
 	msg := riskErrorText(openAIConcurrentRequestClientBody(body), false)
-	if matchesCustomError(rules, status, msg) {
+	if matchesCustomError(rules, status, msg) && !isOpenAIDeterministicRequestError(status, body) {
 		s.observeRiskBurst(ctx, a, status, msg, true, uuid.NewString(), observedAt)
 	}
 }
@@ -180,7 +183,7 @@ func (s *OpenAIGatewayService) observeRiskHTTP(ctx context.Context, a *Account, 
 		effectiveStatus := openAIConcurrentRequestStatus(status, body)
 		s.observeBusiness401(ctx, a, effectiveStatus, "HTTP")
 		msg := riskErrorText(openAIConcurrentRequestClientBody(body), false)
-		if matchesCustomError(rules, effectiveStatus, msg) {
+		if matchesCustomError(rules, effectiveStatus, msg) && !isOpenAIDeterministicRequestError(effectiveStatus, body) {
 			s.observeRiskBurst(ctx, a, effectiveStatus, msg, true, uuid.NewString(), observedAt)
 		}
 	}

@@ -217,6 +217,9 @@ func (s *RateLimitService) ApplyAccountSchedulingThreshold(ctx context.Context, 
 		return true
 	}
 
+	if !account.AllowsTempUnschedulable() {
+		return false
+	}
 	reason := BuildDetailedAccountSchedulingThresholdReason(AccountSchedulingThresholdReasonInput{
 		Platform:         decision.Platform,
 		Window:           decision.Window,
@@ -584,6 +587,9 @@ func (s *RateLimitService) HandleUpstreamError(ctx context.Context, account *Acc
 					}
 					slog.Info("antigravity_401_force_refresh_marked", "account_id", authAccount.ID)
 				}
+			}
+			if !authAccount.AllowsTempUnschedulable() {
+				break
 			}
 			until := time.Now().Add(oauth401Cooldown(s.cfg))
 			s.notifyAccountSchedulingBlocked(authAccount, until, "oauth_401")
@@ -1163,6 +1169,9 @@ func (s *RateLimitService) handleOpenAI403(ctx context.Context, account *Account
 		return true
 	}
 
+	if !account.AllowsTempUnschedulable() {
+		return false
+	}
 	until := time.Now().Add(time.Duration(openAI403CooldownMinutesDefault) * time.Minute)
 	reason := fmt.Sprintf("OpenAI 403 temporary cooldown (%d/%d): %s", count, openAI403DisableThreshold, msg)
 	s.notifyAccountSchedulingBlocked(account, until, "openai_403_temp")
@@ -2447,6 +2456,13 @@ func hasNonEmptyMapValue(extra map[string]any, key string) bool {
 }
 
 func (s *RateLimitService) GetTempUnschedStatus(ctx context.Context, accountID int64) (*TempUnschedState, error) {
+	account, err := s.accountRepo.GetByID(ctx, accountID)
+	if err != nil {
+		return nil, err
+	}
+	if !account.AllowsTempUnschedulable() {
+		return nil, nil
+	}
 	now := time.Now().Unix()
 	if s.tempUnschedCache != nil {
 		state, err := s.tempUnschedCache.GetTempUnsched(ctx, accountID)
@@ -2458,10 +2474,6 @@ func (s *RateLimitService) GetTempUnschedStatus(ctx context.Context, accountID i
 		}
 	}
 
-	account, err := s.accountRepo.GetByID(ctx, accountID)
-	if err != nil {
-		return nil, err
-	}
 	if account.TempUnschedulableUntil == nil {
 		return nil, nil
 	}
@@ -2985,7 +2997,7 @@ func matchTempUnschedKeyword(bodyLower string, keywords []string) string {
 }
 
 func (s *RateLimitService) triggerTempUnschedulable(ctx context.Context, account *Account, rule TempUnschedulableRule, ruleIndex int, statusCode int, matchedKeyword string, responseBody []byte, requestedModel ...string) bool {
-	if account == nil {
+	if !account.AllowsTempUnschedulable() {
 		return false
 	}
 	if rule.DurationMinutes <= 0 {
@@ -3120,6 +3132,9 @@ func (s *RateLimitService) HandleStreamTimeout(ctx context.Context, account *Acc
 
 // triggerStreamTimeoutTempUnsched 触发流超时临时不可调度
 func (s *RateLimitService) triggerStreamTimeoutTempUnsched(ctx context.Context, account *Account, settings *StreamTimeoutSettings, model string) bool {
+	if !account.AllowsTempUnschedulable() {
+		return false
+	}
 	now := time.Now()
 	until := now.Add(time.Duration(settings.TempUnschedMinutes) * time.Minute)
 

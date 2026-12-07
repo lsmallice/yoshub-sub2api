@@ -16,6 +16,7 @@ const {
   importCodexSessionMock,
   createOpenAICodexPATMock,
   authIsSimpleMode,
+  ipv6StatusMock,
 } = vi.hoisted(() => ({
   createAccountMock: vi.fn(),
   probeUpstreamBillingMock: vi.fn(),
@@ -25,7 +26,10 @@ const {
   importCodexSessionMock: vi.fn(),
   createOpenAICodexPATMock: vi.fn(),
   authIsSimpleMode: { value: true },
+  ipv6StatusMock: vi.fn().mockResolvedValue({ configured: false, enabled: false }),
 }))
+
+vi.mock('@/api/admin/ovhIPv6', () => ({ ovhIPv6API: { get: ipv6StatusMock } }))
 
 vi.mock('@/stores/app', () => ({
   useAppStore: () => ({
@@ -208,6 +212,7 @@ async function openCodexImportStep(toggleClicks = 0) {
 
 describe('CreateAccountModal OpenAI long-context billing', () => {
   beforeEach(() => {
+    ipv6StatusMock.mockReset().mockResolvedValue({ configured: false, enabled: false })
     authIsSimpleMode.value = true
     createAccountMock.mockReset().mockResolvedValue({ id: 42, platform: 'openai', type: 'apikey' })
     probeUpstreamBillingMock.mockReset().mockResolvedValue({})
@@ -1033,6 +1038,56 @@ describe('CreateAccountModal OpenAI long-context billing', () => {
     expect(payload.update_existing).toBe(true)
     expect(payload.proxy_id).toBeNull()
     expect(payload.proxy_mode).toBe(explicitDirect ? 'direct' : undefined)
+    wrapper.unmount()
+  })
+
+  it('preselects the enabled IPv6 main pool, context pool and concurrency 150 for new OpenAI OAuth accounts', async () => {
+    ipv6StatusMock.mockResolvedValue({ configured: true, enabled: true, available: true })
+    const wrapper = await openCodexImportStep()
+    await flushPromises()
+    await wrapper.get('[data-testid="import-codex-session"]').trigger('click')
+    await flushPromises()
+    expect(importCodexSessionMock.mock.calls[0]?.[0]).toMatchObject({
+      proxy_mode: 'ovh_ipv6', proxy_id: null, concurrency: 150, priority: 1,
+      extra: { openai_oauth_responses_websockets_v2_mode: 'ctx_pool', openai_oauth_responses_websockets_v2_enabled: true }
+    })
+    wrapper.unmount()
+  })
+
+  it('does not override an explicit direct proxy selection when the pool status arrives late', async () => {
+    let resolve!: (value: any) => void
+    ipv6StatusMock.mockReturnValue(new Promise(r => { resolve = r }))
+    const wrapper = mountModal()
+    await selectButtonByText(wrapper, 'OpenAI')
+    const selector = wrapper.getComponent(ProxySelector)
+    selector.vm.$emit('update:proxyMode', 'direct')
+    resolve({ configured: true, enabled: true, available: true })
+    await flushPromises()
+    expect(selector.props('proxyMode')).toBe('direct')
+    wrapper.unmount()
+  })
+
+  it('reapplies new-account defaults after closing and reopening the dialog', async () => {
+    ipv6StatusMock.mockResolvedValue({ configured: true, enabled: true, available: true })
+    const wrapper = mountModal()
+    await selectButtonByText(wrapper, 'OpenAI')
+    await flushPromises()
+    expect(wrapper.getComponent(ProxySelector).props('proxyMode')).toBe('ovh_ipv6')
+    await wrapper.setProps({ show: false })
+    await wrapper.setProps({ show: true })
+    await selectButtonByText(wrapper, 'OpenAI')
+    await flushPromises()
+    expect(wrapper.getComponent(ProxySelector).props('proxyMode')).toBe('ovh_ipv6')
+    wrapper.unmount()
+  })
+
+  it('keeps API-key WS disabled and does not allocate IPv6 for other platforms', async () => {
+    ipv6StatusMock.mockResolvedValue({ configured: true, enabled: true, available: true })
+    await submitApiKeyAccount('anthropic')
+    expect(createAccountMock.mock.calls[0]?.[0]?.proxy_mode || '').toBe('')
+    createAccountMock.mockClear()
+    const wrapper = await submitApiKeyAccount('openai')
+    expect(createAccountMock.mock.calls[0]?.[0]?.extra?.openai_apikey_responses_websockets_v2_mode).toBe('off')
     wrapper.unmount()
   })
 

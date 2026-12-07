@@ -41,7 +41,7 @@ func ungroupedOpenAIRefreshEligible(account *Account) bool {
 	if account.AutoPauseOnExpired && account.ExpiresAt != nil && !account.ExpiresAt.After(now) {
 		return false
 	}
-	return account.TempUnschedulableUntil == nil || !account.TempUnschedulableUntil.After(now)
+	return !account.HasActiveTempUnschedulable(now)
 }
 
 func (e *ungroupedOpenAIRefreshExecutor) CanRefresh(account *Account) bool {

@@ -1674,6 +1674,11 @@ func TestTokenRefreshService_GrokMissingConditionalMutationContractContainsProvi
 
 			err := svc.refreshWithRetry(context.Background(), account, refresher, nil, time.Hour)
 
+			if tt.name == "transient failure" {
+				require.ErrorIs(t, err, tt.refreshErr)
+				require.Nil(t, account.TempUnschedulableUntil)
+				return
+			}
 			var providerErr *providerConfigurationRefreshError
 			require.ErrorAs(t, err, &providerErr)
 			state := &tokenRefreshProviderState{service: svc}
@@ -1737,6 +1742,13 @@ func TestTokenRefreshService_GrokConditionalMutationErrorsContainProviderCycle(t
 
 			err := svc.refreshWithRetry(context.Background(), account, refresher, nil, time.Hour)
 
+			if tt.name == "transient failure" {
+				require.ErrorIs(t, err, tt.upstreamErr)
+				require.Zero(t, tt.expectedCASCalls(repo))
+				require.Zero(t, blocker.blockCalls)
+				require.Nil(t, account.TempUnschedulableUntil)
+				return
+			}
 			var containmentErr *providerCycleContainmentRefreshError
 			require.ErrorAs(t, err, &containmentErr)
 			require.ErrorIs(t, err, casErr)

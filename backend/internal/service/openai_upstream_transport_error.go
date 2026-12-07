@@ -171,7 +171,7 @@ func (s *OpenAIGatewayService) tempUnscheduleOpenAITransportError(ctx context.Co
 	if s.apiFallbackExempt(ctx, account) {
 		return
 	}
-	if s == nil || account == nil {
+	if s == nil || !account.AllowsTempUnschedulable() {
 		return
 	}
 	if s.cfg != nil && s.cfg.Gateway.DisableOpenAITransportErrorCooldown {

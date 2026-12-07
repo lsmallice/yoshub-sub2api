@@ -111,6 +111,10 @@ func (s *AccountRiskService) applyProbe401(ctx context.Context, r *AccountRiskRu
 	var until *time.Time
 	var blockedUntil time.Time
 	if evidence.failure == credential401Refreshable {
+		if !owner.AllowsTempUnschedulable() {
+			r.Observation.LastProbeResult = reason + "，未临时停调，等待凭据刷新"
+			return owner, time.Time{}, appendProbe401Event(r, scheduling, job, evidence, now, "notify_only", r.Observation.LastProbeResult, false)
+		}
 		blockedUntil = now.Add(oauth401Cooldown(s.cfg))
 		until = &blockedUntil
 		action = "cooldown"
