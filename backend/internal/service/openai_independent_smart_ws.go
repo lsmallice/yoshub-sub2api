@@ -70,16 +70,23 @@ func (s *OpenAIGatewayService) tryIndependentSmartWS(c *gin.Context, req *http.R
 	response, handled, err := s.getIndependentSmartWSPool().TryWithOptions(copyReq, proxyURL, scope, smartws.Options{
 		OnHandshake: func(status int, h http.Header, body []byte, dialErr error, elapsed time.Duration) {
 			observation.m.handshakes.Add(1)
+			if dialErr == nil && status == http.StatusSwitchingProtocols {
+				recordOpenAIWSUpstreamMessageLimit(account.ID, h)
+			}
 			if dialErr != nil {
 				observation.m.recordHandshakeFailure(status)
 				dialErr = &openAIWSHandshakeError{Body: body, Err: dialErr}
 			}
 			s.getOpenAIWSConnPool().observeSmartWSHandshake(req.Context(), openAIWSAcquireRequest{Account: account, WSURL: copyReq.URL.String(), Headers: copyReq.Header, ProxyURL: proxyURL, IsolationKey: "http:" + scope}, dialErr == nil, status, h, dialErr, elapsed)
 		},
-		AllowTarget:      true,
-		WireMessage:      encoded,
-		ReadTimeout:      readTimeout,
-		MaxFrameBytes:    frameLimit,
+		AllowTarget:   true,
+		WireMessage:   encoded,
+		ReadTimeout:   readTimeout,
+		MaxFrameBytes: frameLimit,
+		RequestLimitFromHeaders: func(headers http.Header) int64 {
+			limit, _ := parseOpenAIWSMaxMessageBytes(headers)
+			return limit
+		},
 		RequireWebSearch: account.IsOpenAIOAuthLike() && openAIWSWebSearchDeclared(encoded),
 		OnFailure: func(first, tail []byte, uncertainTail bool) []byte {
 			if uncertainTail {

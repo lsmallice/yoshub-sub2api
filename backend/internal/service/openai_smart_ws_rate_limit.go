@@ -224,7 +224,11 @@ func (s *OpenAIGatewayService) smartWSRetryableRejection(c *gin.Context, account
 		if !handshake || classification.accountFailure {
 			shouldDisable = s.handleOpenAIAccountUpstreamError(c.Request.Context(), account, status, headers, payload, model)
 		}
-		failure := s.newOpenAIAccountFailoverError(account, status, headers, payload, message, shouldDisable, !shouldDisable)
+		// Capacity shedding owns its Retry-After policy. Passing the generic
+		// explicit-rejection flag would override the long-wait veto in the
+		// shared constructor and keep retrying an overloaded account.
+		retryableOnSameAccount := !shouldDisable && !isOpenAIRequestScopedCapacityShed(message, payload)
+		failure := s.newOpenAIAccountFailoverError(account, status, headers, payload, message, shouldDisable, retryableOnSameAccount)
 		failure.PreserveUpstreamError = true
 		if handshake {
 			classification.annotate(failure)

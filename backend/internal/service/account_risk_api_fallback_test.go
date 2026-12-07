@@ -140,8 +140,13 @@ func TestRiskAPIFallbackHealthExcludesAPIShadowsAndUnavailableOAuth(t *testing.T
 			}
 			accounts.pool = append(accounts.pool, a)
 			require.NoError(t, s.reconcileAPIFallbacks(context.Background(), now))
-			require.True(t, accounts.pool[0].Schedulable)
-			require.Zero(t, store.state.Rules[7].APIFallback.Healthy)
+			if kind == "cooldown" {
+				require.False(t, accounts.pool[0].Schedulable, "legacy OAuth temporary state does not require an API fallback")
+				require.Equal(t, 1, store.state.Rules[7].APIFallback.Healthy)
+			} else {
+				require.True(t, accounts.pool[0].Schedulable)
+				require.Zero(t, store.state.Rules[7].APIFallback.Healthy)
+			}
 		})
 	}
 }

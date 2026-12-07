@@ -51,6 +51,11 @@ func (s *OpenAIGatewayService) doOpenAIUpstream(request *http.Request, proxyURL 
 		s.smartWSDecision(responseContext[0], account).Transport == OpenAIUpstreamTransportResponsesWebsocketV2 {
 		return s.doOpenAIHTTPOverWS(responseContext[0], request, proxyURL, account)
 	}
+	// Compress only what goes over the wire, after every step that reads or
+	// rewrites the body (including plugins) has run.
+	if err := applyCodexRequestCompression(request, account); err != nil {
+		return nil, err
+	}
 	return s.httpUpstream.Do(request, proxyURL, account.ID, transportAccount.Concurrency)
 }
 

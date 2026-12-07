@@ -60,6 +60,18 @@ The HTTP request owner performs this retry, not the WS pool. It closes the faile
 
 Keepalive and happy-first notifications are control output, not model progress. They must use the same serialized frame-writing path, preserve the configured happy-first deadline, and keep protocol errors in SSE once the response is committed. They do not extend the semantic first-output timeout or remove tool/usage/continuation restrictions on retry. The official Messages pre-content buffering applies to its HTTP bridge; it does not enable Messages in the independent SmartWS pool.
 
+## v0.2.28 compatibility
+
+The official release's native WS user-slot wait is integrated with Yoshub's per-turn reauthorization and pricing snapshots. Missing continuation ownership fails explicitly. An OpenAI native failure still ends the failed connection after delivering its error and collecting bounded usage; the client can reconnect with complete input. Neither a continuation ID nor partial history authorizes automatic cross-account replay.
+
+The independent pool validates the upstream's announced request limit against the final serialized create frame on the actual socket, including the first turn and reused leases. An oversized frame is not dispatched: the healthy connection can serve a later smaller request, while the complete current body falls back to HTTP. The local maximum remains an additional bound.
+
+Account opt-in Codex zstd compression runs after plugin/transport selection and only for a finalized HTTP request. SmartWS fallback compresses before disabling body recreation. The native HTTP bridge and generic gzip compressor skip one-shot bodies rather than re-enable implicit replay. Compression remains off by default.
+
+A reasoning-only completed event can be rejected by the official empty-answer formatter after upstream usage was already observed. SmartWS preserves that usage and its transport/response attribution without replaying the request or manufacturing a visible answer. Long upstream capacity Retry-After values cannot be overridden by a generic same-account retry flag; the configured retry count and deadline both remain binding.
+
+See [the merge review](yoshub-v0.2.28-merge.md) for tradeoffs and validation evidence.
+
 ## Connection bounds
 
 Each lease is serial. Reuse requires matching account, authorization, destination, proxy, protocol/capability/session headers, downstream API key, and execution scope. The identity capacity bucket excludes proxy/session/account aliases so duplicating an upstream credential cannot gain extra capacity. Credentials and header values never appear in SmartWS metrics.

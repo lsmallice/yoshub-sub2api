@@ -2262,6 +2262,7 @@ func (p *openAIWSConnPool) dialConn(ctx context.Context, req openAIWSAcquireRequ
 	if limited, ok := conn.(interface{ SetReadLimit(int64) }); ok {
 		limited.SetReadLimit(p.upstreamFrameLimit())
 	}
+	recordOpenAIWSUpstreamMessageLimit(req.Account.ID, handshakeHeaders)
 	id := p.nextConnID(req.Account.ID)
 	pooledConn := newOpenAIWSConn(id, req.Account.ID, conn, handshakeHeaders, releaseConn)
 	owned = false

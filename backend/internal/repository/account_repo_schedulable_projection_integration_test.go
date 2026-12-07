@@ -59,7 +59,11 @@ func TestListSchedulableAccountLoadsMatchesListSchedulable(t *testing.T) {
 	_, err = client.Account.UpdateOneID(rateLimitCleared.ID).SetRateLimitResetAt(past).Save(ctx)
 	require.NoError(t, err)
 	tempBlocked := create("projection-temp-blocked")
-	_, err = client.Account.UpdateOneID(tempBlocked.ID).SetTempUnschedulableUntil(future).Save(ctx)
+	_, err = client.Account.UpdateOneID(tempBlocked.ID).SetType(service.AccountTypeAPIKey).SetTempUnschedulableUntil(future).Save(ctx)
+	require.NoError(t, err)
+	// A legacy temporary pause must not exclude an OAuth account in either projection.
+	oauthTempAllowed := create("projection-oauth-temp-allowed")
+	_, err = client.Account.UpdateOneID(oauthTempAllowed.ID).SetType(service.AccountTypeOAuth).SetTempUnschedulableUntil(future).Save(ctx)
 	require.NoError(t, err)
 	tempCleared := create("projection-temp-cleared")
 	_, err = client.Account.UpdateOneID(tempCleared.ID).SetTempUnschedulableUntil(past).Save(ctx)
@@ -98,7 +102,7 @@ func TestListSchedulableAccountLoadsMatchesListSchedulable(t *testing.T) {
 	require.Equal(t, 9, byID[positiveLoad.ID])
 	require.Equal(t, 4, byID[concurrencyFallback.ID])
 	require.Equal(t, 1, byID[zeroFallback.ID])
-	for _, included := range []*service.Account{expiredAllowed, overloadCleared, rateLimitCleared, tempCleared} {
+	for _, included := range []*service.Account{expiredAllowed, overloadCleared, rateLimitCleared, tempCleared, oauthTempAllowed} {
 		require.Contains(t, byID, included.ID)
 	}
 	for _, excluded := range []*service.Account{disabled, unschedulable, expired, overloaded, rateLimited, tempBlocked} {

@@ -115,8 +115,13 @@ func TestRiskFallbackBeforeEveryStoppingPath(t *testing.T) {
 					require.NoError(t, err)
 				}
 			}
-			require.Len(t, changes, 2)
-			require.Equal(t, "fallback", changes[0])
+			if kind == "probe cooldown" {
+				require.Empty(t, changes, "refreshable OAuth 401 must not pause or activate fallback")
+				require.True(t, accounts.pool[0].Schedulable)
+			} else {
+				require.Len(t, changes, 2)
+				require.Equal(t, "fallback", changes[0])
+			}
 		})
 	}
 }

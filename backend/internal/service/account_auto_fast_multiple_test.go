@@ -121,7 +121,7 @@ func TestAccountAutoFastMultipleAccountsEligibility(t *testing.T) {
 				second.RateLimitResetAt = &past
 			}
 			require.NoError(t, s.tick(context.Background(), now))
-			want := kind == "eligible" || kind == "no deadline" || kind == "cooldown elapsed"
+			want := kind == "eligible" || kind == "no deadline" || kind == "cooldown elapsed" || kind == "temporary"
 			require.Equal(t, want, first.IsOpenAIForceFastEnabled())
 			count := 1
 			if want {

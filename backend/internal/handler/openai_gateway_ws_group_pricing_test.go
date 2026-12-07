@@ -96,6 +96,23 @@ func newWSGroupPricingAPIKeyService(repo *wsGroupPricingAPIKeyRepoStub) *service
 	return service.NewAPIKeyService(repo, nil, nil, nil, nil, nil, &config.Config{})
 }
 
+// Upstream fixtures authenticate only at the HTTP handshake. Yoshub also
+// refreshes authentication on every response.create, so give those fixtures a
+// working auth repository without weakening the per-turn production checks.
+func authenticateOpenAIWSTestKey(t *testing.T, h *OpenAIGatewayHandler, cfg *config.Config, key *service.APIKey) *service.APIKey {
+	t.Helper()
+	key.Key = wsGroupPricingKey
+	key.Status = service.StatusActive
+	key.UserID = key.User.ID
+	key.User.Concurrency = 1
+	key.Group.Hydrated = true
+	h.cfg = cfg
+	h.apiKeyService = newWSGroupPricingAPIKeyService(&wsGroupPricingAPIKeyRepoStub{apiKey: *key, group: *key.Group})
+	authKey, err := h.apiKeyService.GetByKey(context.Background(), key.Key)
+	require.NoError(t, err)
+	return authKey
+}
+
 func TestOpenAIResponsesWebSocket_GroupRateChangeAppliesToNextTurn(t *testing.T) {
 	for _, mode := range []string{service.OpenAIWSIngressModePassthrough, service.OpenAIWSIngressModeCtxPool} {
 		t.Run(mode, func(t *testing.T) {

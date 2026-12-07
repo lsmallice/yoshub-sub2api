@@ -533,6 +533,12 @@ func TestResponsesCredentialFailoverLoop(t *testing.T) {
 				req.Header.Set("Content-Type", "application/json")
 				router.ServeHTTP(recorder, req)
 
+				if mode == "mutation_temp" {
+					require.Equal(t, http.StatusOK, recorder.Code, recorder.Body.String())
+					require.Equal(t, []int64{802}, upstream.accountHits())
+					require.Empty(t, repo.setTempIDs, "OAuth temporary write must not be attempted")
+					return
+				}
 				require.Equal(t, http.StatusServiceUnavailable, recorder.Code, recorder.Body.String())
 				require.Contains(t, recorder.Body.String(), service.GrokCredentialUnavailableClientMessage)
 				require.Empty(t, upstream.accountHits())
@@ -594,7 +600,7 @@ func TestResponsesGrok429FailoverIsBounded(t *testing.T) {
 	})
 }
 
-func TestResponsesGrok402FailoverCooldown(t *testing.T) {
+func TestResponsesGrok402FailoverWithoutOAuthTemporaryPause(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	_, repo, upstream, router, cleanup := newGrokCredentialFailoverHandler(t, "first_402")
 	defer cleanup()
@@ -607,7 +613,7 @@ func TestResponsesGrok402FailoverCooldown(t *testing.T) {
 	require.Equal(t, http.StatusOK, recorder.Code, recorder.Body.String())
 	require.Contains(t, recorder.Body.String(), "resp_healthy")
 	require.Equal(t, []int64{801, 802}, upstream.accountHits())
-	require.Equal(t, []int64{801}, repo.setTempIDs)
+	require.Empty(t, repo.setTempIDs)
 	before := repo.selectorCalls()
 
 	second := httptest.NewRecorder()
@@ -616,8 +622,8 @@ func TestResponsesGrok402FailoverCooldown(t *testing.T) {
 	router.ServeHTTP(second, secondReq)
 
 	require.Equal(t, http.StatusOK, second.Code, second.Body.String())
-	require.Equal(t, before+1, repo.selectorCalls())
-	require.Equal(t, []int64{801, 802, 802}, upstream.accountHits(), "cooldown must exclude the 402 account from later requests")
+	require.Equal(t, before+2, repo.selectorCalls())
+	require.Equal(t, []int64{801, 802, 801, 802}, upstream.accountHits(), "request-local failover must not add an OAuth temporary pause")
 }
 
 func TestResponsesGrok429FailoverHandlesMixedStatuses(t *testing.T) {

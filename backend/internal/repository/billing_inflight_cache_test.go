@@ -111,8 +111,12 @@ func TestInflightReservation_TTLExpiryFreesLeakedReservation(t *testing.T) {
 	user := &service.User{ID: 9}
 	require.NoError(t, cache.SetUserBalance(ctx, user.ID, 1.0))
 
-	_, err := svc.ReserveInflightBalance(ctx, user, nil, nil, 0.8) // leaked: never released
+	// Model a process that vanished after writing its reservation. A live service
+	// reservation renews itself, so merely discarding its release function does
+	// not simulate a leak and races its heartbeat against this TTL assertion.
+	allowed, _, err := cache.ReserveInflightBalance(ctx, user.ID, "crashed-request", 0.8, 1.0, time.Second)
 	require.NoError(t, err)
+	require.True(t, allowed)
 	_, err = svc.ReserveInflightBalance(ctx, user, nil, nil, 0.8)
 	require.ErrorIs(t, err, service.ErrInsufficientBalance)
 

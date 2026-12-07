@@ -125,7 +125,7 @@ func TestCheckErrorPolicy(t *testing.T) {
 			name: "temp_unschedulable_hit_returns_temp_unscheduled",
 			account: &Account{
 				ID:       4,
-				Type:     AccountTypeOAuth,
+				Type:     AccountTypeAPIKey,
 				Platform: PlatformAntigravity,
 				Credentials: map[string]any{
 					"temp_unschedulable_enabled": true,
@@ -147,7 +147,7 @@ func TestCheckErrorPolicy(t *testing.T) {
 			name: "temp_unschedulable_401_first_hit_returns_temp_unscheduled",
 			account: &Account{
 				ID:       14,
-				Type:     AccountTypeOAuth,
+				Type:     AccountTypeAPIKey,
 				Platform: PlatformAntigravity,
 				Credentials: map[string]any{
 					"temp_unschedulable_enabled": true,
@@ -170,7 +170,7 @@ func TestCheckErrorPolicy(t *testing.T) {
 			name: "temp_unschedulable_401_second_hit_antigravity_stays_temp",
 			account: &Account{
 				ID:                      15,
-				Type:                    AccountTypeOAuth,
+				Type:                    AccountTypeAPIKey,
 				Platform:                PlatformAntigravity,
 				TempUnschedulableReason: `{"status_code":401,"until_unix":1735689600}`,
 				Credentials: map[string]any{
@@ -495,7 +495,7 @@ func TestApplyErrorPolicy(t *testing.T) {
 			name: "temp_unscheduled_returns_switch_error",
 			account: &Account{
 				ID:       13,
-				Type:     AccountTypeOAuth,
+				Type:     AccountTypeAPIKey,
 				Platform: PlatformAntigravity,
 				Credentials: map[string]any{
 					"model_mapping": map[string]any{

@@ -57,27 +57,27 @@ func TestGatewayService_RotatedClaudeToken(t *testing.T) {
 	for _, path := range []string{"messages", "chat/completions", "responses"} {
 		for _, stream := range []bool{false, true} {
 			for _, tc := range []struct {
-				name           string
-				snapshotToken  string
-				storedToken    string
-				lookupErr      error
-				accountType    string
-				inactive       bool
-				unschedulable  bool
-				cacheDeleteErr error
-				rejectRetry    bool
-				wantCalls      int
-				wantCooldown   int
-				wantError      int
+				name            string
+				snapshotToken   string
+				storedToken     string
+				lookupErr       error
+				accountType     string
+				inactive        bool
+				unschedulable   bool
+				cacheDeleteErr  error
+				rejectRetry     bool
+				wantCalls       int
+				wantAuthFailure int
+				wantError       int
 			}{
 				{name: "rotated", storedToken: "new-token", wantCalls: 2},
 				{name: "cached_token_differs_from_snapshot", snapshotToken: "new-token", storedToken: "new-token", wantCalls: 2},
-				{name: "unchanged", storedToken: "old-token", wantCalls: 1, wantCooldown: 1},
-				{name: "missing", wantCalls: 1, wantCooldown: 1},
-				{name: "lookup_failed", lookupErr: errors.New("database unavailable"), wantCalls: 1, wantCooldown: 1},
-				{name: "retry_rejected", storedToken: "new-token", rejectRetry: true, wantCalls: 2, wantCooldown: 1},
-				{name: "disabled_account", storedToken: "new-token", inactive: true, wantCalls: 1, wantCooldown: 1},
-				{name: "unschedulable_account", storedToken: "new-token", unschedulable: true, wantCalls: 1, wantCooldown: 1},
+				{name: "unchanged", storedToken: "old-token", wantCalls: 1, wantAuthFailure: 1},
+				{name: "missing", wantCalls: 1, wantAuthFailure: 1},
+				{name: "lookup_failed", lookupErr: errors.New("database unavailable"), wantCalls: 1, wantAuthFailure: 1},
+				{name: "retry_rejected", storedToken: "new-token", rejectRetry: true, wantCalls: 2, wantAuthFailure: 1},
+				{name: "disabled_account", storedToken: "new-token", inactive: true, wantCalls: 1, wantAuthFailure: 1},
+				{name: "unschedulable_account", storedToken: "new-token", unschedulable: true, wantCalls: 1, wantAuthFailure: 1},
 				{name: "cache_delete_failed", storedToken: "new-token", cacheDeleteErr: errors.New("cache unavailable"), wantCalls: 2},
 				{name: "setup_token", accountType: AccountTypeSetupToken, storedToken: "new-token", wantCalls: 1, wantError: 1},
 				{name: "api_key", accountType: AccountTypeAPIKey, storedToken: "new-token", wantCalls: 1, wantError: 1},
@@ -181,7 +181,7 @@ func TestGatewayService_RotatedClaudeToken(t *testing.T) {
 						body = []byte(fmt.Sprintf(`{"model":"claude-sonnet-4-6","stream":%t,"input":"hello"}`, stream))
 						result, err = svc.ForwardAsResponses(context.Background(), c, account, body, nil)
 					}
-					if tc.wantCooldown == 0 && tc.wantError == 0 {
+					if tc.wantAuthFailure == 0 && tc.wantError == 0 {
 						require.NoError(t, err)
 						require.NotNil(t, result)
 						require.Equal(t, 11, result.Usage.InputTokens)
@@ -200,7 +200,7 @@ func TestGatewayService_RotatedClaudeToken(t *testing.T) {
 						require.False(t, c.Writer.Written(), "leave the response available for account failover")
 					}
 					require.Equal(t, tc.wantCalls, calls)
-					require.Equal(t, tc.wantCooldown, repo.cooldownCalls)
+					require.Zero(t, repo.cooldownCalls, "OAuth authentication errors do not write temporary pauses")
 					require.Equal(t, tc.wantError, repo.errorCalls)
 					require.Equal(t, snapshotToken, account.GetCredential("access_token"), "do not mutate the shared account snapshot")
 					require.Equal(t, "new-refresh-token", latest.GetCredential("refresh_token"), "do not overwrite rotated credentials")

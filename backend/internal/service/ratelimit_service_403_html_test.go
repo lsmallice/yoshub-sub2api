@@ -196,6 +196,7 @@ func TestHandleUpstreamError_AnthropicGenuine403StillPenalizes(t *testing.T) {
 func TestHandleUpstreamError_OpenAIStructured403StillPenalizes(t *testing.T) {
 	t.Run("first_hit_temp_unschedulable", func(t *testing.T) {
 		h := newOpenAI403TestHarness(t, 503, 1)
+		h.account.Type = AccountTypeAPIKey
 
 		require.True(t, h.handle(`{"error":{"message":"Your account is not authorized"}}`))
 		require.Equal(t, 1, h.counter.increments)
@@ -207,6 +208,7 @@ func TestHandleUpstreamError_OpenAIStructured403StillPenalizes(t *testing.T) {
 
 	t.Run("threshold_disables", func(t *testing.T) {
 		h := newOpenAI403TestHarness(t, 504, int64(openAI403DisableThreshold))
+		h.account.Type = AccountTypeAPIKey
 
 		require.True(t, h.handle(`{"error":{"message":"workspace forbidden by policy"}}`))
 		require.Equal(t, 1, h.repo.setErrorCalls)
@@ -216,6 +218,7 @@ func TestHandleUpstreamError_OpenAIStructured403StillPenalizes(t *testing.T) {
 	// 非 HTML 的非结构化响应（纯文本网关错误）不在本次放行范围内，维持原有处罚。
 	t.Run("plain_text_body_unchanged", func(t *testing.T) {
 		h := newOpenAI403TestHarness(t, 505, 1)
+		h.account.Type = AccountTypeAPIKey
 
 		require.True(t, h.handle("Forbidden"))
 		require.Equal(t, 1, h.repo.tempCalls)
@@ -238,6 +241,20 @@ func TestHandleUpstreamError_HTML403OnOtherPlatformsUnchanged(t *testing.T) {
 			require.Equal(t, 1, repo.setErrorCalls, "其他平台保持原有 SetError 行为")
 		})
 	}
+}
+
+// ollama_cloud 迁到独立 platform 后必须继续命中 HTML 403 豁免：与 openai/
+// 国产/opencode_go 同为多协议 API Key 网关，链路级 403 同样不构成账号失效
+// 证据；漏加会在迁移后掉进默认 SetError 永久禁号路径。
+func TestHandleUpstreamError_OllamaCloudHTML403DoesNotPenalizeAccount(t *testing.T) {
+	h := newOpenAI403TestHarness(t, 507, 1)
+	h.account.Platform = PlatformOllamaCloud
+	h.account.Type = AccountTypeAPIKey
+
+	shouldDisable := h.handle(openAI403HTMLBody)
+
+	require.False(t, shouldDisable, "ollama_cloud 的 HTML 403 不得判定账号应下线")
+	h.requireNoAccountPenalty(t)
 }
 
 func TestIsHTMLResponse(t *testing.T) {

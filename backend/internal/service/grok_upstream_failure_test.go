@@ -190,7 +190,7 @@ func TestShouldFailoverGrokUpstreamError_ContentPolicyStillNoFailover(t *testing
 func TestHandleGrokAccountUpstreamError_FreeUsageBodyCoolsAccount(t *testing.T) {
 	repo := &grokQuotaAccountRepo{}
 	svc := &OpenAIGatewayService{accountRepo: repo}
-	account := &Account{ID: 9101, Platform: PlatformGrok, Type: AccountTypeOAuth}
+	account := &Account{ID: 9101, Platform: PlatformGrok, Type: AccountTypeAPIKey}
 	before := time.Now()
 	body := []byte(`{"error":{"code":"subscription:free-usage-exhausted","message":"You've used all the included free usage. Usage resets over a rolling 24-hour window."}}`)
 
@@ -220,7 +220,7 @@ func TestHandleGrokAccountUpstreamError_FreeUsageUsesUpstreamReset(t *testing.T)
 func TestHandleGrokAccountUpstreamError_EmptyOutputCoolsAccount(t *testing.T) {
 	repo := &grokQuotaAccountRepo{}
 	svc := &OpenAIGatewayService{accountRepo: repo}
-	account := &Account{ID: 9102, Platform: PlatformGrok, Type: AccountTypeOAuth}
+	account := &Account{ID: 9102, Platform: PlatformGrok, Type: AccountTypeAPIKey}
 	before := time.Now()
 
 	svc.handleGrokAccountUpstreamError(
@@ -295,7 +295,7 @@ func TestHandleGrokAccountUpstreamError_ContentPolicyStillNoMutation(t *testing.
 func TestHandleGrokAccountUpstreamError_Entitlement403Unchanged(t *testing.T) {
 	repo := &grokQuotaAccountRepo{}
 	svc := &OpenAIGatewayService{accountRepo: repo}
-	account := &Account{ID: 9105, Platform: PlatformGrok, Type: AccountTypeOAuth}
+	account := &Account{ID: 9105, Platform: PlatformGrok, Type: AccountTypeAPIKey}
 	before := time.Now()
 
 	svc.handleGrokAccountUpstreamError(

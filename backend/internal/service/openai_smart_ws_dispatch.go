@@ -245,7 +245,11 @@ func (s *OpenAIGatewayService) finalizeSmartWSHTTPFailure(c *gin.Context, accoun
 	v, _ := c.Get(smartWSHTTPFailureKey)
 	failure, _ := v.(*smartWSHTTPFailure)
 	if failure == nil {
-		if smartWSOutcomeUncertain(c) {
+		// A validated terminal can still be rejected by a response formatter
+		// (for example, reasoning without a visible answer). Preserve its observed
+		// usage as well as interrupted-turn usage; stopSmartWSReplay still owns
+		// retry prevention. This must not manufacture a successful client result.
+		if smartWSOutcomeUncertain(c) || (err != nil && smartWSHasDispatched(c)) {
 			v, _ := c.Get(smartWSHTTPPartialKey)
 			if observed, ok := v.(*OpenAIForwardResult); ok && observed != nil {
 				if result == nil {

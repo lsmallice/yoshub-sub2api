@@ -108,7 +108,7 @@ func TestOpenAIConcurrentRequestsCustom503RuleStillApplies(t *testing.T) {
 			invalidator := &tokenCacheInvalidatorRecorder{}
 			rate := NewRateLimitService(repo, nil, &config.Config{}, nil, nil)
 			rate.SetTokenCacheInvalidator(invalidator)
-			account := &Account{ID: 12, Platform: PlatformOpenAI, Type: AccountTypeOAuth, Credentials: map[string]any{
+			account := &Account{ID: 12, Platform: PlatformOpenAI, Type: AccountTypeAPIKey, Credentials: map[string]any{
 				"refresh_token": "rt", "temp_unschedulable_enabled": true,
 				"temp_unschedulable_rules": []any{map[string]any{"error_code": 503, "keywords": []any{openAIConcurrentRequestsMessage}, "duration_minutes": 2, "scope": "account"}},
 			}}

@@ -72,6 +72,11 @@ func (s *OpenAIGatewayService) doOpenAIHTTPOverWS(c *gin.Context, req *http.Requ
 		}
 		observation.m.fallback.Add(1)
 		req.Body = io.NopCloser(io.MultiReader(bytes.NewReader(raw), originalBody))
+		// Plugins and WS selection have already inspected the full JSON. Compress
+		// this final HTTP body before dropping replay support, never a WS frame.
+		if err := applyCodexRequestCompression(req, account); err != nil {
+			return nil, err
+		}
 		observation.fallback = true
 		observation.dispatched = true
 		dispatch.state.Store(smartWSMayBeSent)

@@ -134,7 +134,9 @@ func TestHappyFirstTokenWire(t *testing.T) {
 							require.Equal(t, "invalid_request_error", gjson.Get(wire, "error.type").Str)
 							require.Equal(t, "parity rejected field", gjson.Get(wire, "error.message").Str)
 						} else if route == "passthrough" && (pending || tc.name == "retry_then_400_off") {
-							require.JSONEq(t, `{"error":{"type":"upstream_error","message":"Upstream request failed"}}`, wire)
+							// Request-validation errors retain their structured fields even
+							// when the prior attempt emitted a local notification.
+							require.JSONEq(t, invalidHTTP, wire)
 						} else {
 							require.Equal(t, code, gjson.Get(wire, "error.code").Str)
 						}
@@ -190,12 +192,11 @@ func TestHappyFirstTokenWire(t *testing.T) {
 						require.Equal(t, "response.failed", errs[0].Get("type").Str)
 						require.Contains(t, wire, "event: response.failed\ndata: ")
 					}
-					wantCode := code
-					// HTTP passthrough deliberately sanitizes a non-stream upstream 400.
+					require.Equal(t, code, errs[0].Get(errPath+".code").Str)
 					if !ws && route == "passthrough" && tc.name == "retry_then_400" {
-						wantCode = "upstream_error"
+						require.Equal(t, "invalid_request_error", errs[0].Get(errPath+".type").Str)
+						require.Equal(t, "input", errs[0].Get(errPath+".param").Str)
 					}
-					require.Equal(t, wantCode, errs[0].Get(errPath+".code").Str)
 					require.NotEmpty(t, errs[0].Get(errPath+".message").Str)
 					if !ws && !chat && tc.name == "retry_then_400" {
 						require.EqualValues(t, 400, errs[0].Get(errPath+".status_code").Int())
@@ -203,8 +204,7 @@ func TestHappyFirstTokenWire(t *testing.T) {
 							require.Equal(t, "input", errs[0].Get(errPath+".param").Str)
 						}
 						if route == "passthrough" {
-							require.NotContains(t, wire, "parity rejected field")
-							require.NotContains(t, wire, "invalid_value")
+							require.Equal(t, "parity rejected field", errs[0].Get(errPath+".message").Str)
 						}
 					}
 				})

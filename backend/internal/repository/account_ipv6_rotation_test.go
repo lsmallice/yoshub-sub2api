@@ -39,7 +39,7 @@ func rotationFixture(t *testing.T) (*sql.DB, *proxyRepository, *ovhTestHost, *ac
 		CREATE UNIQUE INDEX scheduler_outbox_dedup ON scheduler_outbox(dedup_key) WHERE dedup_key IS NOT NULL`)
 	require.NoError(t, err)
 	accounts := newAccountRepositoryWithSQL(proxies.client, db, nil)
-	admin := service.NewAdminService(nil, nil, NewAdminGroupRepository(proxies.client, db), accounts, proxies, nil, nil, nil, nil, nil, nil, nil, nil, proxies.client, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil)
+	admin := service.NewAdminService(nil, nil, NewAdminGroupRepository(proxies.client, db), accounts, proxies, nil, nil, nil, nil, nil, nil, nil, nil, proxies.client, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil)
 	return db, proxies, host, accounts, admin
 }
 
@@ -106,7 +106,7 @@ func TestAccountIPv6RotationAtomicLifecycleAndConcurrentWorkers(t *testing.T) {
 	require.NoError(t, db.QueryRow("SELECT count(*) FROM yoshub_ovh_ipv6_leases WHERE proxy_id=$1", old).Scan(&remaining))
 	require.Zero(t, remaining)
 	// A fresh service instance reads the same timer after a restart.
-	restarted := service.NewAdminService(nil, nil, NewAdminGroupRepository(proxies.client, db), accounts, proxies, nil, nil, nil, nil, nil, nil, nil, nil, proxies.client, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil)
+	restarted := service.NewAdminService(nil, nil, NewAdminGroupRepository(proxies.client, db), accounts, proxies, nil, nil, nil, nil, nil, nil, nil, nil, proxies.client, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil)
 	next := rotationDue(t, db, a.ID)
 	require.Equal(t, due.Add(20*time.Minute), next)
 	rotated, err = restarted.(ipv6RotationAdmin).RotateRefillAccountIPv6(ctx, a.ID, next.Add(2*time.Hour))

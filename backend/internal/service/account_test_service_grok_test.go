@@ -29,7 +29,7 @@ type grokAccountTestRateLimitRepo struct {
 }
 
 func TestObserveGrokTestResponseClassifiesBodyOnlyQuotaErrors(t *testing.T) {
-	account := &Account{ID: 1901, Platform: PlatformGrok, Type: AccountTypeOAuth}
+	account := &Account{ID: 1901, Platform: PlatformGrok, Type: AccountTypeAPIKey}
 	repo := &grokQuotaAccountRepo{mockAccountRepoForPlatform: &mockAccountRepoForPlatform{
 		accountsByID: map[int64]*Account{account.ID: account},
 	}}
@@ -65,7 +65,7 @@ func TestObserveGrokTestResponseDoesNotQuarantineContentPolicy(t *testing.T) {
 }
 
 func TestObserveGrokTestResponseKeepsEntitlement403Cooldown(t *testing.T) {
-	account := &Account{ID: 1903, Platform: PlatformGrok, Type: AccountTypeOAuth}
+	account := &Account{ID: 1903, Platform: PlatformGrok, Type: AccountTypeAPIKey}
 	repo := &grokQuotaAccountRepo{mockAccountRepoForPlatform: &mockAccountRepoForPlatform{
 		accountsByID: map[int64]*Account{account.ID: account},
 	}}
