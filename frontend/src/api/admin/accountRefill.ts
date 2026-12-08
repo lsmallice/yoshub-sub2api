@@ -32,6 +32,7 @@ export interface RefillDeliveryConfig {
   same_account_retry_count?: number | null
   privacy_enabled?: boolean
   openai_responses_flatten_namespaces?: boolean | null
+  codex_request_compression?: boolean | null
   expiry_mode: string
   fixed_expires_at: number | null
   health_duration_minutes?: number

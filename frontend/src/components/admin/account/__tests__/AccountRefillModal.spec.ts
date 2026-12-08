@@ -453,6 +453,41 @@ describe('AccountRefillModal', () => {
   expect(save).toHaveBeenLastCalledWith(expect.objectContaining({ timeout_retry_notify: false }), '', 1, '')
   w.unmount()
  })
+ it('defaults Codex compression off and preserves an unsaved toggle during polling', async () => {
+  const w = await open()
+  await w.findAll('nav button').find(b => b.text() === 'accountRefill.delivery')!.trigger('click')
+  const toggle = w.get('[data-testid="refill-codex-compression-toggle"]')
+  expect(toggle.attributes('aria-checked')).toBe('false')
+  expect(w.get('[data-testid="refill-save"]').attributes('disabled')).toBeDefined()
+  await toggle.trigger('click')
+  await vi.advanceTimersByTimeAsync(15000); await flushPromises()
+  expect(toggle.attributes('aria-checked')).toBe('true')
+  await w.findAll('nav button').find(b => b.text() === 'accountRefill.manual')!.trigger('click')
+  expect(w.get('[data-testid="refill-manual-codex-compression"]').text()).toBe('common.disabled')
+  expect(save).not.toHaveBeenCalled(); expect(manual).not.toHaveBeenCalled()
+  w.unmount()
+ })
+ it('saves and reopens Codex compression in both directions and shows the saved import setting', async () => {
+  let revision = 1
+  save.mockImplementation(async cfg => ({ ...response(++revision), config: cfg }))
+  let w = await open()
+  for (const enabled of [true, false]) {
+   await w.findAll('nav button').find(b => b.text() === 'accountRefill.delivery')!.trigger('click')
+   await w.get('[data-testid="refill-codex-compression-toggle"]').trigger('click')
+   const previousRevision = revision
+   await w.get('form').trigger('submit'); await flushPromises()
+   expect(save).toHaveBeenLastCalledWith(expect.objectContaining({ delivery: expect.objectContaining({ codex_request_compression: enabled }) }), '', previousRevision, '')
+   get.mockResolvedValue({ ...response(revision), config: structuredClone(save.mock.calls.at(-1)![0]) })
+   w.unmount()
+   w = await open()
+   expect(w.get('[data-testid="refill-codex-compression-toggle"]').attributes('aria-checked')).toBe(String(enabled))
+   expect(w.get('[data-testid="refill-save"]').attributes('disabled')).toBeDefined()
+   await w.findAll('nav button').find(b => b.text() === 'accountRefill.manual')!.trigger('click')
+   expect(w.get('[data-testid="refill-manual-codex-compression"]').text()).toBe(enabled ? 'common.enabled' : 'common.disabled')
+  }
+  expect(check).not.toHaveBeenCalled(); expect(manual).not.toHaveBeenCalled()
+  w.unmount()
+ })
  it('defaults namespace flattening off and preserves unsaved changes during polling', async () => {
   const w = await open()
   await w.findAll('nav button').find(b => b.text() === 'accountRefill.delivery')!.trigger('click')

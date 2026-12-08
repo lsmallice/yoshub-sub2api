@@ -64,6 +64,8 @@ func (s *AccountRefillService) buildRefillDeliveryInput(ctx context.Context, j *
 	if j.DeliveryConfig.OpenAIResponsesFlattenNamespaces != nil && *j.DeliveryConfig.OpenAIResponsesFlattenNamespaces {
 		extra["openai_responses_flatten_namespaces"] = true
 	}
+	// Write false explicitly so adoption also clears a supplier's enabled default.
+	extra["codex_request_compression"] = j.DeliveryConfig.CodexRequestCompression != nil && *j.DeliveryConfig.CodexRequestCompression
 	graceMinutes := AccountImportExpiryOffsetMinutes
 	if j.ExpiryGraceMinutes != nil {
 		graceMinutes = *j.ExpiryGraceMinutes

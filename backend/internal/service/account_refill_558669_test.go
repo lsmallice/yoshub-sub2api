@@ -218,6 +218,8 @@ func TestRefill558669NoPOSTBeforeDurableSave(t *testing.T) {
 
 func TestRefill558669ReadyBeforeEntitlementAndVersionedImport(t *testing.T) {
 	s, store, p, a := harness558669(t)
+	enabled := true
+	store.mutate(t, func(v *accountRefillState) { v.Config.Delivery.CodexRequestCompression = &enabled })
 	reserve558669(t, s)
 	p.ready = true
 	require.NoError(t, s.run(context.Background(), false))
@@ -226,6 +228,8 @@ func TestRefill558669ReadyBeforeEntitlementAndVersionedImport(t *testing.T) {
 	require.Equal(t, "pending", state.Jobs[0].EntitlementStatus)
 	require.Equal(t, int64(1), state.Jobs[0].AppliedDeliveryVersion)
 	require.Equal(t, 1, a.creates)
+	require.True(t, a.accounts[0].IsCodexRequestCompressionEnabled())
+	a.accounts[0].Extra["codex_request_compression"] = false
 	a.accounts[0].Status = "inactive"
 	a.accounts[0].Concurrency = 99
 	proxy := int64(77)
@@ -243,6 +247,7 @@ func TestRefill558669ReadyBeforeEntitlementAndVersionedImport(t *testing.T) {
 	require.Equal(t, expires, a.accounts[0].ExpiresAt)
 	require.Equal(t, &proxy, a.accounts[0].ProxyID)
 	require.Equal(t, 99, a.accounts[0].Concurrency)
+	require.False(t, a.accounts[0].IsCodexRequestCompressionEnabled(), "credential refresh must preserve later account edits")
 	// A state-save crash after credential commit cannot apply the same version twice.
 	store.mutate(t, func(v *accountRefillState) { v.Jobs[0].AppliedDeliveryVersion = 1 })
 	refillDue(t, store)

@@ -496,6 +496,10 @@ func (s *AccountRefillService) ConfigureWithNotificationSecrets(ctx context.Cont
 			enabled := *state.Config.Delivery.OpenAIResponsesFlattenNamespaces
 			c.Delivery.OpenAIResponsesFlattenNamespaces = &enabled
 		}
+		if c.Delivery.CodexRequestCompression == nil && state.Config.Delivery.CodexRequestCompression != nil {
+			enabled := *state.Config.Delivery.CodexRequestCompression
+			c.Delivery.CodexRequestCompression = &enabled
+		}
 		configureRefillDailySchedule(&state, c, time.Now())
 		state.Config = c
 		reconcileRefillFailureReplacements(&state)

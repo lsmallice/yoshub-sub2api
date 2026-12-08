@@ -88,6 +88,7 @@ type AccountRefillDeliveryConfig struct {
 	SameAccountRetryCount            *int                       `json:"same_account_retry_count,omitempty"`
 	PrivacyEnabled                   *bool                      `json:"privacy_enabled,omitempty"`
 	OpenAIResponsesFlattenNamespaces *bool                      `json:"openai_responses_flatten_namespaces,omitempty"`
+	CodexRequestCompression          *bool                      `json:"codex_request_compression,omitempty"`
 	WSMode                           string                     `json:"ws_mode"`
 	ProxyMode                        string                     `json:"proxy_mode"`
 	ProxyID                          *int64                     `json:"proxy_id"`

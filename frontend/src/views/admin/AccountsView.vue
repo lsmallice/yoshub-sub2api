@@ -19,15 +19,6 @@
               <button v-admin-write class="btn btn-secondary" data-testid="open-manual-refill" @click="refillInitialTab = 'manual'; showAccountRefill = true">{{ t('accountRefill.manual') }}</button>
               <button v-admin-write class="btn btn-secondary" data-testid="open-muze-refill" @click="refillInitialTab = 'muze'; showAccountRefill = true">{{ t('accountRefill.muze') }}</button>
               <button v-admin-write class="btn btn-secondary" data-testid="open-558669-refill" @click="refillInitialTab = 'supplier558669'; showAccountRefill = true">{{ t('accountRefill.supplier558669') }}</button>
-              <button
-                class="btn btn-secondary"
-                :disabled="!params.group || loading"
-                :title="params.group ? t('admin.accounts.bulkConcurrency.title') : t('admin.accounts.bulkConcurrency.chooseGroup')"
-                data-testid="open-bulk-concurrency"
-                @click="openBulkConcurrency"
-              >
-                {{ t('admin.accounts.bulkConcurrency.title') }}
-              </button>
             </template>
             <template #after>
               <!-- Auto Refresh Dropdown -->
@@ -507,13 +498,6 @@
     <SyncFromCrsModal :show="showSync" @close="showSync = false" @synced="reload" />
     <ImportDataModal :show="showImportData" :proxies="proxies" @close="showImportData = false" @imported="handleDataImported" />
     <AccountRefillModal v-if="showAccountRefill" :show="showAccountRefill" :initial-tab="refillInitialTab" :proxies="proxies" @close="showAccountRefill = false" />
-    <BulkConcurrencyModal
-      :show="showBulkConcurrency"
-      :filters="bulkConcurrencyFilters"
-      :group-label="bulkConcurrencyGroupLabel"
-      @close="showBulkConcurrency = false"
-      @updated="handleConcurrencyUpdated"
-    />
     <BulkEditAccountModal v-if="!authStore.isReadOnlyAdmin"
       :show="showBulkEdit"
       :account-ids="selIds"
@@ -569,7 +553,6 @@ import AstraPriorityControl from '@/components/admin/account/AstraPriorityContro
 import AccountTableFilters from '@/components/admin/account/AccountTableFilters.vue'
 import AccountBulkActionsBar from '@/components/admin/account/AccountBulkActionsBar.vue'
 import AccountRefillModal from '@/components/admin/account/AccountRefillModal.vue'
-import BulkConcurrencyModal from '@/components/admin/account/BulkConcurrencyModal.vue'
 import AccountActionMenu from '@/components/admin/account/AccountActionMenu.vue'
 import ImportDataModal from '@/components/admin/account/ImportDataModal.vue'
 import ReAuthAccountModal from '@/components/admin/account/ReAuthAccountModal.vue'
@@ -667,9 +650,6 @@ const showScheduling = ref(false)
 const schedulingMetadata = ref<Record<number, AccountSchedulingMetadata>>({})
 const schedulingMetadataFailed = ref(false)
 let metadataGeneration = 0
-const showBulkConcurrency = ref(false)
-const bulkConcurrencyFilters = ref<Partial<ReturnType<typeof buildBulkEditFilterSnapshot>>>({})
-const bulkConcurrencyGroupLabel = ref('')
 const bulkEditTarget = ref<AccountBulkEditTarget | null>(null)
 const showTempUnsched = ref(false)
 const showDeleteDialog = ref(false)
@@ -1576,7 +1556,6 @@ const isAnyModalOpen = computed(() => {
     showScheduling.value ||
     showBulkEdit.value ||
     showAccountRefill.value ||
-    showBulkConcurrency.value ||
     showTempUnsched.value ||
     showDeleteDialog.value ||
     showReAuth.value ||
@@ -2345,19 +2324,6 @@ const openBulkEditFiltered = async () => {
 const handleBulkUpdated = () => {
   showBulkEdit.value = false
   bulkEditTarget.value = null
-  clearSelection()
-  reload()
-}
-const openBulkConcurrency = () => {
-  if (!params.group || loading.value) return
-  bulkConcurrencyFilters.value = buildBulkEditFilterSnapshot()
-  bulkConcurrencyGroupLabel.value = params.group === 'ungrouped'
-    ? t('admin.accounts.ungroupedGroup')
-    : groupsByID.value.get(Number(params.group))?.name ?? `#${params.group}`
-  showBulkConcurrency.value = true
-}
-const handleConcurrencyUpdated = () => {
-  showBulkConcurrency.value = false
   clearSelection()
   reload()
 }

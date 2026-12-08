@@ -170,6 +170,19 @@
                 @update:model-value="form.delivery.openai_responses_flatten_namespaces = $event"
               />
             </div>
+            <div class="flex items-center justify-between gap-4">
+              <div>
+                <p id="refill-codex-compression-label" class="input-label mb-0">{{ t('admin.accounts.openai.codexRequestCompression') }}</p>
+                <p id="refill-codex-compression-description" class="input-hint">{{ t('admin.accounts.openai.codexRequestCompressionDesc') }}</p>
+              </div>
+              <Toggle v-admin-read-only-control
+                :model-value="form.delivery.codex_request_compression === true"
+                data-testid="refill-codex-compression-toggle"
+                aria-labelledby="refill-codex-compression-label"
+                aria-describedby="refill-codex-compression-description"
+                @update:model-value="form.delivery.codex_request_compression = $event"
+              />
+            </div>
             <label class="flex items-center gap-2 text-sm"><input v-model="form.push_enabled" type="checkbox" />{{ t('accountRefill.push_enabled') }}</label><p class="input-hint">{{ t('accountRefill.pushHint') }}</p>
             <div class="grid gap-4 sm:grid-cols-2">
               <label><span class="input-label">{{ t('accountRefill.ws_mode') }}</span><select v-model="form.delivery.ws_mode" class="input"><option v-for="mode in ['off', 'ctx_pool', 'http_bridge', 'passthrough']" :key="mode" :value="mode">{{ t(`accountRefill.${mode}`) }}</option></select></label>
@@ -304,6 +317,7 @@
             <div><dt class="text-gray-500">{{ t('accountRefill.import_concurrency') }}</dt><dd data-testid="refill-manual-concurrency">{{ view.config.plan_import_concurrency?.[manualTier] ?? view.config.import_concurrency }}</dd></div>
             <div><dt class="text-gray-500">{{ t('admin.accounts.privacyProtection') }}</dt><dd>{{ t(view.config.delivery.privacy_enabled !== false ? 'common.enabled' : 'common.disabled') }}</dd></div>
             <div><dt class="text-gray-500">{{ t('admin.accounts.openai.flattenNamespaces') }}</dt><dd data-testid="refill-manual-flatten-namespaces">{{ t(view.config.delivery.openai_responses_flatten_namespaces === true ? 'common.enabled' : 'common.disabled') }}</dd></div>
+            <div><dt class="text-gray-500">{{ t('admin.accounts.openai.codexRequestCompression') }}</dt><dd data-testid="refill-manual-codex-compression">{{ t(view.config.delivery.codex_request_compression === true ? 'common.enabled' : 'common.disabled') }}</dd></div>
             <div><dt class="text-gray-500">{{ t('accountRefill.proxy_mode') }}</dt><dd>{{ deliveryProxyLabel(view.config.delivery.proxy_mode) }} {{ view.config.delivery.proxy_mode === 'specified' ? `#${view.config.delivery.proxy_id}` : '' }}</dd></div>
             <div><dt class="text-gray-500">{{ t('accountRefill.ipv6RotationEnabled') }}</dt><dd data-testid="refill-manual-ipv6-rotation">{{ view.config.delivery.ipv6_rotation?.enabled ? t('accountRefill.ipv6RotationSummary', { minutes: view.config.delivery.ipv6_rotation.interval_minutes, pool: deliveryProxyLabel(view.config.delivery.ipv6_rotation.proxy_mode) }) : t('common.disabled') }}</dd></div>
             <div><dt class="text-gray-500">{{ t('accountRefill.import_expiry_grace_minutes') }}</dt><dd>{{ view.config.import_expiry_grace_minutes }}</dd></div>
@@ -653,6 +667,7 @@ function accept(data: RefillView, reset: boolean) {
   data.config.delivery.same_account_retry_count ??= DEFAULT_SAME_ACCOUNT_RETRY_COUNT
   data.config.delivery.privacy_enabled ??= true
   data.config.delivery.openai_responses_flatten_namespaces ??= false
+  data.config.delivery.codex_request_compression ??= false
   data.config.delivery.health_duration_minutes ||= 100
   data.config.delivery.ipv6_rotation ??= { enabled: false, interval_minutes: 20, proxy_mode: 'ovh_ipv6' }
   data.config.forecast_enabled ??= true
