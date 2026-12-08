@@ -178,6 +178,7 @@ func (s *OpenAIGatewayService) handleStreamingResponseWithReasoning(ctx context.
 	}
 
 	usage := &OpenAIUsage{}
+	usageObserved := false
 	imageCounter := newOpenAIImageOutputCounter()
 	responseID := ""
 	var firstOutputScanGuard atomic.Bool
@@ -880,6 +881,10 @@ func (s *OpenAIGatewayService) handleStreamingResponseWithReasoning(ctx context.
 			if startsClientOutput && !openAIStreamEventTypeIsTerminal(eventType) {
 				responsesSemanticOutputSeen = true
 			}
+			// Account for the terminal before an empty-answer guard can return.
+			// A usage object, including zero usage, owns this attempt.
+			s.parseSSEUsageBytesWithType(dataBytes, eventType, usage)
+			usageObserved = usageObserved || openAIStreamPayloadHasUsage(dataBytes)
 			// OpenAI Responses streams that terminate with a
 			// response.completed carrying no visible output (no message text,
 			// no tool call, possibly reasoning items only) are silent upstream
@@ -894,7 +899,7 @@ func (s *OpenAIGatewayService) handleStreamingResponseWithReasoning(ctx context.
 				!sawFailedEvent && !responsesSemanticOutputSeen && !clientOutputStarted &&
 				openAIResponsesCompletedEventIsEmpty(dataBytes, usage) {
 				sawTerminalEvent = true
-				streamEarlyErr = newOpenAIResponsesEmptyCompletedFailoverError(c, account, upstreamRequestID)
+				streamEarlyErr = newOpenAIResponsesEmptyCompletedFailoverError(c, account, upstreamRequestID, usageObserved || openAIUsageHasTokens(usage))
 				return
 			}
 
@@ -921,7 +926,6 @@ func (s *OpenAIGatewayService) handleStreamingResponseWithReasoning(ctx context.
 				firstTokenMs = &ms
 				stopFirstOutputTimer()
 			}
-			s.parseSSEUsageBytesWithType(dataBytes, eventType, usage)
 			return
 		}
 
@@ -1561,6 +1565,11 @@ func openAIUsageHasTokens(usage *OpenAIUsage) bool {
 	return usage != nil && (usage.InputTokens > 0 || usage.ImageInputTokens > 0 ||
 		usage.OutputTokens > 0 || usage.CacheCreationInputTokens > 0 ||
 		usage.CacheReadInputTokens > 0 || usage.ImageOutputTokens > 0)
+}
+
+func openAIStreamPayloadHasUsage(data []byte) bool {
+	return bytes.Contains(data, []byte(`"usage"`)) &&
+		(gjson.GetBytes(data, "response.usage").IsObject() || gjson.GetBytes(data, "usage").IsObject())
 }
 
 const openAIMissingUsageLogInterval = time.Minute

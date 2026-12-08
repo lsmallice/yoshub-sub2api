@@ -37,6 +37,8 @@ SmartWS 分组开关、账号/全局强制 HTTP、插件优先级、Excel/Compac
 
 此前加入的加密 reasoning 恢复继续保持原约定：正常请求原样发送；仅普通 HTTP 流式 Responses 在上游明确拒绝加密内容、且还没有输出/工具/用量等执行证据时，在同一账号最多恢复一次。只移除顶层 reasoning 项的 `encrypted_content`，保留其他输入、工具配对、compaction、其他密文和精确 JSON 数字。原生 WS、passthrough、background 和携带续聊 ID 的请求不进入这条恢复流程。该操作会丢弃被移除的隐藏推理状态，并非无损修复。
 
+后续完整验收补上普通 HTTP / passthrough 空回答的用量保留：上游已经报告用量时，返回失败但保留记账，不在同号或换号后再次执行；没有用量的纯空完成保留原换号策略。reasoning 自动恢复按用户最终要求保留。完整实测及最终统计见 [验收报告](yoshub-v0.2.28-acceptance.md)，下表保留原合并阶段记录。
+
 自动补号的实现未改：保留 PostgreSQL advisory lock `8362461180561`、`SUB2API_REFILL_PAUSE_FILE`、持久化任务和防重复下单逻辑、5 秒工作周期。本地验证使用假供应商或临时数据库，不购买账号。以后真正部署时，仍需按现有切换流程检查新进程能接管补号；源码检查不能代替线上验证。
 
 ## 验证记录

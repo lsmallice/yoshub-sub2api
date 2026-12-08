@@ -483,7 +483,7 @@ func (s *OpenAIGatewayService) forwardOpenAIPassthrough(
 				}
 				_ = resp.Body.Close()
 				var failoverErr *UpstreamFailoverError
-				if result == nil || errors.As(handleErr, &failoverErr) {
+				if result == nil || (errors.As(handleErr, &failoverErr) && (failoverErr.ShouldRetryNextAccount() || failoverErr.RetryableOnSameAccount)) {
 					return nil, handleErr
 				}
 				responseErr = handleErr
@@ -2373,6 +2373,7 @@ func (s *OpenAIGatewayService) handleStreamingResponsePassthrough(
 	}
 
 	usage := &OpenAIUsage{}
+	usageObserved := false
 	imageCounter := newOpenAIImageOutputCounter()
 	var firstTokenMs *int
 	responseID := ""
@@ -2710,6 +2711,10 @@ func (s *OpenAIGatewayService) handleStreamingResponsePassthrough(
 			if lineStartsClientOutput && trimmedData != "[DONE]" && !openAIStreamEventTypeIsTerminal(eventType) {
 				semanticOutputSeen = true
 			}
+			// Preserve terminal usage before rejecting an empty answer. Observed
+			// usage (even zero) prevents another account from repeating the turn.
+			s.parseSSEUsageBytesWithType(dataBytes, eventType, usage)
+			usageObserved = usageObserved || openAIStreamPayloadHasUsage(dataBytes)
 			// OpenAI Responses streams that terminate with an empty
 			// response.completed (no output, no usage, no error, nothing sent
 			// to the client) are silent upstream refusals: fail over instead of
@@ -2717,13 +2722,12 @@ func (s *OpenAIGatewayService) handleStreamingResponsePassthrough(
 			if (eventType == "response.completed" || eventType == "response.done") &&
 				!sawFailedEvent && !semanticOutputSeen && !clientOutputStarted &&
 				openAIResponsesCompletedEventIsEmpty(dataBytes, usage) {
-				return resultWithUsage(), newOpenAIResponsesEmptyCompletedFailoverError(c, account, upstreamRequestID)
+				return resultWithUsage(), newOpenAIResponsesEmptyCompletedFailoverError(c, account, upstreamRequestID, usageObserved || openAIUsageHasTokens(usage))
 			}
 			if firstTokenMs == nil && openAIStreamDataStartsTTFT(trimmedData, eventType, forceFlushFailedEvent, ttftMode) {
 				ms := int(time.Since(startTime).Milliseconds())
 				firstTokenMs = &ms
 			}
-			s.parseSSEUsageBytesWithType(dataBytes, eventType, usage)
 		}
 		if line == "" {
 			pendingSSEEventType = ""

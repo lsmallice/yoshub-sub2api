@@ -1445,7 +1445,7 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 					return s.handleErrorResponse(ctx, compactResp, c, account, body, resolveOpenAIErrorSchedulingModel(billingModel, upstreamModel))
 				}
 				var failoverErr *UpstreamFailoverError
-				if streamResult == nil || errors.As(err, &failoverErr) {
+				if streamResult == nil || (errors.As(err, &failoverErr) && (failoverErr.ShouldRetryNextAccount() || failoverErr.RetryableOnSameAccount)) {
 					return nil, err
 				}
 				responseErr = err

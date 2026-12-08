@@ -270,11 +270,12 @@ func newOpenAISilentRefusalFailoverError(c *gin.Context, account *Account, upstr
 }
 
 // newOpenAIResponsesEmptyCompletedFailoverError marks an empty
-// response.completed terminal event as a retryable upstream anomaly. OpenAI
+// response.completed terminal event as an upstream anomaly. OpenAI
 // Responses streams that deliver only response.created + response.completed
 // with no visible output and no error are treated as silent upstream refusals
 // rather than successful empty replies (issues #5009, #8966).
-func newOpenAIResponsesEmptyCompletedFailoverError(c *gin.Context, account *Account, upstreamRequestID string) *UpstreamFailoverError {
+// Once usage has been reported, preserve accounting and stop automatic replay.
+func newOpenAIResponsesEmptyCompletedFailoverError(c *gin.Context, account *Account, upstreamRequestID string, usageObserved bool) *UpstreamFailoverError {
 	accountID := int64(0)
 	accountName := ""
 	platform := PlatformOpenAI
@@ -284,6 +285,10 @@ func newOpenAIResponsesEmptyCompletedFailoverError(c *gin.Context, account *Acco
 		platform = account.Platform
 	}
 
+	kind := "failover"
+	if usageObserved {
+		kind = "no_visible_output"
+	}
 	setOpsUpstreamError(c, http.StatusBadGateway, openAIResponsesEmptyCompletedMessage, "")
 	appendOpsUpstreamError(c, OpsUpstreamErrorEvent{
 		ProxyID:            opsUpstreamProxyID(account),
@@ -293,7 +298,7 @@ func newOpenAIResponsesEmptyCompletedFailoverError(c *gin.Context, account *Acco
 		AccountName:        accountName,
 		UpstreamStatusCode: http.StatusBadGateway,
 		UpstreamRequestID:  upstreamRequestID,
-		Kind:               "failover",
+		Kind:               kind,
 		Message:            openAIResponsesEmptyCompletedMessage,
 	})
 
@@ -301,11 +306,17 @@ func newOpenAIResponsesEmptyCompletedFailoverError(c *gin.Context, account *Acco
 	if strings.TrimSpace(upstreamRequestID) != "" {
 		headers.Set("x-request-id", strings.TrimSpace(upstreamRequestID))
 	}
-	return &UpstreamFailoverError{
+	failure := &UpstreamFailoverError{
 		StatusCode:      http.StatusBadGateway,
 		ResponseBody:    openAISilentRefusalErrorBody(),
 		ResponseHeaders: headers,
 	}
+	if usageObserved {
+		failure.NextAccountAction = NextAccountStop
+		failure.PreserveUpstreamError = true
+		failure.ResponseBody = []byte(`{"error":{"type":"upstream_error","code":"openai_no_visible_output","message":"Upstream completed without a visible answer after reporting usage; automatic replay was stopped"}}`)
+	}
+	return failure
 }
 
 func openAISilentRefusalErrorBody() []byte {
