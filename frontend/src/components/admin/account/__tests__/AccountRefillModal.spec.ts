@@ -971,7 +971,7 @@ describe('AccountRefillModal', () => {
   await w.get('[data-testid="refill-rotation-provider-1"]').setValue('muze')
   await w.get('[data-testid="refill-rotation-plan-1"]').setValue('pro20x')
   await w.get('[data-testid="refill-rotation-count-1"]').setValue(1)
-  expect(w.get('[data-testid="refill-rotation-preview"]').text()).toContain('1208 · Pro20x × 1 → Muze · Pro20x × 1')
+  expect(w.get('[data-testid="refill-rotation-preview"]').text()).toContain('1208 · Pro20x × 1 → Muze · Pro20x · accountRefill.muzeLegacyTier × 1')
   await w.get('form').trigger('submit'); await flushPromises()
   expect(save).toHaveBeenCalledWith(expect.objectContaining({ rotation_enabled: true, plan: 'pro5x', rotation: [{ provider: '1208', plan: 'pro20x', count: 1 }, { provider: 'muze', plan: 'pro20x', count: 1 }] }), '', 1, '')
   expect(manual).not.toHaveBeenCalled()

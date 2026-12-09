@@ -41,6 +41,18 @@ func normalizeRefillPlan(value string) string {
 }
 
 func refillAccountPlan(a *Account, jobs []AccountRefillJob) string {
+	if value, _ := a.Extra["refill_plan"].(string); a.Extra["import_source"] == "muze_api" && validMuzeProductID(value) {
+		// Older imports recorded only the tier. Recover their exact product
+		// from the matching durable order before applying a product override.
+		if jobID, _ := a.Extra["refill_job_id"].(string); jobID != "" {
+			for _, job := range jobs {
+				if job.ID == jobID && job.AccountID == a.ID && job.Provider == refillProviderMuze && validMuzeProductID(job.muzeSKU()) {
+					return job.muzeSKU()
+				}
+			}
+		}
+		return value
+	}
 	// Fendudu product IDs are exact catalog keys, not subscription tier aliases.
 	if value, _ := a.Extra["refill_plan"].(string); a.Extra["import_source"] == "fendudu_api" && validFenduduPlan(value) {
 		return value
@@ -51,6 +63,9 @@ func refillAccountPlan(a *Account, jobs []AccountRefillJob) string {
 	// Historical API imports have the original purchase in their durable jobs.
 	if jobID, _ := a.Extra["refill_job_id"].(string); jobID != "" {
 		for _, job := range jobs {
+			if job.ID == jobID && job.AccountID == a.ID && job.Provider == refillProviderMuze && validMuzeProductID(job.muzeSKU()) {
+				return job.muzeSKU()
+			}
 			if job.ID == jobID && job.AccountID == a.ID && job.activeFendudu() && validFenduduPlan(job.Plan) {
 				return job.Plan
 			}
@@ -62,9 +77,28 @@ func refillAccountPlan(a *Account, jobs []AccountRefillJob) string {
 	return normalizeRefillPlan(a.GetCredential("plan_type"))
 }
 
-func refillQuotaThreshold(c AccountRefillConfig, plan string) AccountRefillQuotaThreshold {
+func refillAccountIsMuze(a *Account, jobs []AccountRefillJob) bool {
+	if source, _ := a.Extra["import_source"].(string); source != "" {
+		return source == "muze_api"
+	}
+	if jobID, _ := a.Extra["refill_job_id"].(string); jobID != "" {
+		for _, job := range jobs {
+			if job.ID == jobID && job.AccountID == a.ID {
+				return job.Provider == refillProviderMuze
+			}
+		}
+	}
+	return false
+}
+
+func refillQuotaThreshold(c AccountRefillConfig, plan string, muze bool) AccountRefillQuotaThreshold {
 	if override, ok := c.PlanQuotaThresholds[plan]; ok {
 		return override
+	}
+	if tier := muzeTier(plan); muze && tier != "" && tier != plan {
+		if override, ok := c.PlanQuotaThresholds[tier]; ok {
+			return override
+		}
 	}
 	return AccountRefillQuotaThreshold{MinRemaining5h: c.MinRemaining5h, MinRemaining7d: c.MinRemaining7d}
 }

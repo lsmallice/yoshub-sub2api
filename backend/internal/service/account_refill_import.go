@@ -59,6 +59,7 @@ func (s *AccountRefillService) buildRefillDeliveryInput(ctx context.Context, j *
 	}
 	if j.Provider == refillProviderMuze {
 		extra["import_source"] = "muze_api"
+		extra["refill_plan"] = j.muzeSKU()
 	}
 	if j.Provider == refillProvider558669 {
 		extra["import_source"] = "558669_api"

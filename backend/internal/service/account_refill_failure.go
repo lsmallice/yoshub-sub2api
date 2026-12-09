@@ -73,6 +73,9 @@ func nextRefillPurchasePlan(state *accountRefillState) string {
 
 func nextRefillPurchaseRoute(state *accountRefillState) refillRoute {
 	if index := nextRefillFailureReplacement(state); index >= 0 {
+		if job := state.Jobs[index]; job.Provider == refillProviderMuze && job.MuzeProductID != "" {
+			return refillRoute{job.Provider, job.MuzeProductID}
+		}
 		return refillRoute{state.Jobs[index].Provider, state.Jobs[index].Plan}
 	}
 	return refillNextRoute(state.Config, state.RotationCursor)

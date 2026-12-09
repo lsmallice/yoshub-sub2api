@@ -1,11 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import AccountRefillModal from '../AccountRefillModal.vue'
-import type { FenduduProduct, ManualRefillRequest } from '@/api/admin/accountRefill'
+import type { FenduduProduct, MuzeProduct, ManualRefillRequest } from '@/api/admin/accountRefill'
 import zh from '@/i18n/locales/zh/accountRefill'
 
-const { get, manual, configure558669, catalog558669, configureFendudu, fenduduProducts, save } = vi.hoisted(() => ({ get: vi.fn(), manual: vi.fn(), configure558669: vi.fn(), catalog558669: vi.fn(), configureFendudu: vi.fn(), fenduduProducts: vi.fn(), save: vi.fn() }))
-vi.mock('@/api/admin/accountRefill', () => ({ accountRefillAPI: { get, manual, configure558669, catalog558669, configureFendudu, fenduduProducts, save, getImportThreshold: async () => 99 } }))
+const { get, manual, configure558669, catalog558669, configureFendudu, fenduduProducts, muzeProducts, save } = vi.hoisted(() => ({ get: vi.fn(), manual: vi.fn(), configure558669: vi.fn(), catalog558669: vi.fn(), configureFendudu: vi.fn(), fenduduProducts: vi.fn(), muzeProducts: vi.fn(), save: vi.fn() }))
+vi.mock('@/api/admin/accountRefill', () => ({ accountRefillAPI: { get, manual, configure558669, catalog558669, configureFendudu, fenduduProducts, muzeProducts, save, getImportThreshold: async () => 99 } }))
 vi.mock('@/api/admin/groups', () => ({ getAllIncludingInactive: async () => [{ id: 2, name: 'First', platform: 'openai', status: 'active' }, { id: 3, name: 'Second', platform: 'openai', status: 'active' }] }))
 vi.mock('@/api/admin', () => ({ adminAPI: { proxies: { testProxy: vi.fn() } } }))
 vi.mock('@/stores/app', () => ({ useAppStore: () => ({ showSuccess: vi.fn(), showError: vi.fn() }) }))
@@ -23,7 +23,7 @@ function response(group = 2) {
       plan: 'pro20x', rotation: [], import_concurrency: 60, plan_import_concurrency: { pro50x: 80 } as Record<string, number>, notifications: {},
       delivery: { codex_request_compression: true, model_mapping: {}, fingerprint_mode: 'full', proxy_mode: 'direct', expiry_mode: 'rental' } },
     revision: 447, rules: [{ group_id: 2 }], token_configured: true,
-    muze: { token_configured: true, connection_id: 's2e_fixture', products: [{ product: 'pro20x', available_now: 5, expired: false, blocked_reason: '' }] },
+    muze: { token_configured: true, connection_id: 's2e_fixture', checked_at: new Date().toISOString(), products: [{ product: 'pro20x', label: 'Pro20x', plan: 'pro20x', mode: 'standard', remaining: 5, stock: 5, available_now: 5, closed: false, expired: false, blocked_reason: '' }] as MuzeProduct[] },
     fendudu: { token_configured: true, connection_id: 's2e_fixture', checked_at: new Date().toISOString(), products: [
       { product: 'pro50x', label: 'Pro 50X', available_now: 5, expired: false, blocked_reason: '' },
       { product: 'promax', label: 'Pro Max', available_now: 50, expired: false, blocked_reason: '' }
@@ -52,12 +52,57 @@ describe('Manual refill supplier isolation', () => {
     get.mockImplementation(async (group?: number) => response(group))
     manual.mockImplementation(async (request: ManualRefillRequest) => response(request.group_id))
     fenduduProducts.mockImplementation(async () => response().fendudu)
+    muzeProducts.mockImplementation(async () => response().muze)
     configureFendudu.mockImplementation(async (group: number) => response(group))
     catalog558669.mockResolvedValue(response().supplier_558669)
     configure558669.mockImplementation(async (group: number) => response(group))
     save.mockImplementation(async config => ({ ...response(config.group_id), config }))
   })
   afterEach(() => { vi.restoreAllMocks(); vi.useRealTimers() })
+
+  it('refreshes Muze products into all settings and preserves edits and delisted product choices', async () => {
+    const catalog = response().muze
+    catalog.products.push({ product: 'pro100xv2', label: 'Pro 100x V2', plan: 'pro100x', mode: 'studio', remaining: 2, stock: 3, available_now: 2, closed: false, expired: false, blocked_reason: '' })
+    muzeProducts.mockResolvedValue(catalog)
+    const w = await open('muze')
+    expect(w.get('[data-testid="manual-refill-plan"]').text()).toContain('Pro 100x V2')
+    await w.get('[data-testid="manual-refill-plan"]').setValue('pro100xv2')
+    await w.get('[data-testid="manual-refill-submit"]').trigger('click'); await flushPromises()
+    expect(manual).toHaveBeenCalledWith(expect.objectContaining({ provider: 'muze', plan: 'pro100xv2' }))
+    await w.findAll('nav button').find(b => b.text() === zh.rules)!.trigger('click'); await flushPromises()
+    await w.get('[data-testid="refill-primary-provider"]').setValue('muze')
+    expect(w.get('[data-testid="refill-plan"]').text()).toContain('Pro 100x V2')
+    await w.get('[data-testid="refill-plan"]').setValue('pro100xv2')
+    await w.get('[data-testid="refill-concurrency-pro100xv2"]').setValue(97)
+    await w.get('[data-testid="refill-quota-pro100xv2-enabled"]').setValue(true)
+    await w.get('[data-testid="refill-quota-pro100xv2-5h"]').setValue(15)
+    await w.get('[data-testid="refill-quota-pro100xv2-7d"]').setValue(10)
+    await w.get('[data-testid="refill-daily-add"]').trigger('click')
+    expect(w.get('[data-testid="refill-daily-plan"]').text()).toContain('Pro 100x V2')
+    await w.get('[data-testid="refill-rotation-enabled"]').setValue(true)
+    expect(w.get('[data-testid="refill-rotation-plan-0"]').text()).toContain('Pro 100x V2')
+    muzeProducts.mockResolvedValue({ ...catalog, products: [] })
+    await w.get('[data-testid="muze-rules-refresh"]').trigger('click'); await flushPromises()
+    expect(w.get<HTMLInputElement>('[data-testid="refill-concurrency-pro100xv2"]').element.value).toBe('97')
+    expect(w.get('[data-testid="refill-rotation-plan-0"]').text()).toContain(zh.muzeUnlisted)
+    await vi.advanceTimersByTimeAsync(15000); await flushPromises()
+    expect(w.get<HTMLInputElement>('[data-testid="refill-quota-pro100xv2-5h"]').element.value).toBe('15')
+    await w.get('form').trigger('submit'); await flushPromises()
+    expect(save).toHaveBeenCalledWith(expect.objectContaining({ primary_provider: 'muze', plan: 'pro100xv2', plan_import_concurrency: expect.objectContaining({ pro100xv2: 97 }), plan_quota_thresholds: expect.objectContaining({ pro100xv2: { min_remaining_5h: 15, min_remaining_7d: 10 } }) }), '', 447, '')
+    expect(manual).toHaveBeenCalledTimes(1)
+    w.unmount()
+  })
+
+  it('uses an exact Muze product concurrency override before the shared tier value', async () => {
+    const data = response()
+    data.config.plan_import_concurrency = { pro50x: 80, pro50xv2: 94 }
+    data.muze.products = [{ product: 'pro50xv2', label: 'Pro 50x V2', plan: 'pro50x', mode: 'studio', remaining: 2, stock: 3, available_now: 2, closed: false, expired: false, blocked_reason: '' }]
+    get.mockResolvedValue(data); muzeProducts.mockResolvedValue(data.muze)
+    const w = await open('muze')
+    expect(w.get('[data-testid="refill-manual-concurrency"]').text()).toBe('94')
+    expect(w.get('[data-testid="manual-refill-submit"]').attributes('disabled')).toBeUndefined()
+    w.unmount()
+  })
 
 
   it('uses the dedicated Fendudu entry with 50X concurrency and compression from the saved rule', async () => {

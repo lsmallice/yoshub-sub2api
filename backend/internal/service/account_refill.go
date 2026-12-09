@@ -233,6 +233,20 @@ func (c AccountRefillConfig) importConcurrencyForPlan(plan string) int {
 	return c.ImportConcurrency
 }
 
+func (c AccountRefillConfig) importConcurrencyForMuzeProduct(product string) int {
+	if concurrency, ok := c.PlanImportConcurrency[product]; ok {
+		return concurrency
+	}
+	return c.importConcurrencyForPlan(muzeTier(product))
+}
+
+func (c AccountRefillConfig) importConcurrencyForQuote(quote RefillQuote) int {
+	if quote.muzeProductID != "" {
+		return c.importConcurrencyForMuzeProduct(quote.muzeProductID)
+	}
+	return c.importConcurrencyForPlan(quote.Plan)
+}
+
 type AccountRefillJob struct {
 	EntitlementStatus      string                      `json:"entitlement_status,omitempty"`
 	DeliveryVersion        int64                       `json:"delivery_version,omitempty"`
@@ -480,7 +494,7 @@ func refillInWindow(c AccountRefillConfig, now time.Time) bool {
 	return clock >= c.WindowStart || clock < c.WindowEnd
 }
 
-func evaluateAccountRefill(c AccountRefillConfig, accounts []Account, loads map[int64]*AccountLoadInfo, jobs []AccountRefillJob, now time.Time, plannedPlans ...string) AccountRefillEvaluation {
+func evaluateAccountRefill(c AccountRefillConfig, accounts []Account, loads map[int64]*AccountLoadInfo, jobs []AccountRefillJob, now time.Time, plannedPlans ...refillRoute) AccountRefillEvaluation {
 	e := AccountRefillEvaluation{CheckedAt: now, Accounts: []AccountRefillAccount{}}
 	for _, job := range jobs {
 		if refillJobTimedOut(c, job, now) {
@@ -508,7 +522,7 @@ func evaluateAccountRefill(c AccountRefillConfig, accounts []Account, loads map[
 			row.SourceExpiresAt = nil
 		}
 		row.Plan = refillAccountPlan(a, jobs)
-		threshold := refillQuotaThreshold(c, row.Plan)
+		threshold := refillQuotaThreshold(c, row.Plan, refillAccountIsMuze(a, jobs))
 		row.MinRemaining5h, row.MinRemaining7d = threshold.MinRemaining5h, threshold.MinRemaining7d
 		if load := loads[a.ID]; load != nil {
 			row.InUse = refillMax(0, load.CurrentConcurrency)

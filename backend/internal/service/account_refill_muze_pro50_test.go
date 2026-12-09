@@ -29,7 +29,7 @@ func TestMuzePro50Catalog(t *testing.T) {
 		{name: "out-of-quota", sku: "pro50xv2", mode: "studio", stock: 3, blocked: "该套餐次数已用完"},
 		{name: "expired", sku: "pro50xv2", mode: "studio", remaining: 2, stock: 3, expired: true, blocked: "该套餐已到期"},
 		{name: "closed", sku: "pro50xv2", mode: "studio", remaining: 2, stock: 3, closed: true, blocked: "号商已暂停该商品接单"},
-		{name: "unknown-mode", sku: "pro50xv2", mode: "other", remaining: 2, stock: 3, blocked: "此商品暂未匹配到可用补号规则"},
+		{name: "unknown-mode", sku: "pro50xv2", mode: "other", remaining: 2, stock: 3, blocked: "号商未提供可识别的购买模式，请联系号商确认"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -146,7 +146,7 @@ func TestMuzePro50ManualHTTPDelivery(t *testing.T) {
 			require.Equal(t, wantConcurrency, accounts.accounts[0].Concurrency)
 			require.Equal(t, []int64{2, 3}, accounts.accounts[0].GroupIDs)
 			require.Equal(t, 8, accounts.accounts[0].Priority)
-			require.Equal(t, "pro50x", accounts.accounts[0].Extra["refill_plan"])
+			require.Equal(t, "pro50xv2", accounts.accounts[0].Extra["refill_plan"])
 			state, err = decodeAccountRefillState(store.raw)
 			require.NoError(t, err)
 			require.Equal(t, "imported", state.Jobs[0].Status)

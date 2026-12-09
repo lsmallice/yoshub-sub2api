@@ -63,6 +63,8 @@ export default {
   "fallbackInvalid": "连续失败次数须为 1–100 的整数，等待时间须为 1–1440 的整数分钟。",
   "muzeConnectionSettings": "Muze连接设置",
   "muzeUpdated": "商品更新于",
+  "muzeDynamicCatalogHint": "后台每 5 分钟自动刷新，打开规则、推送或手动补号页时也会刷新。新商品自动加入套餐、轮转、并发和额度阈值选项；未单独设置时沿用同档或分组默认值。下架商品保留已保存设置，购买前重新校验。",
+  "muzeLegacyTier": "按档位自动选择版本",
   "muzeRefresh": "刷新商品列表",
   "muzeCatalogEmpty": "暂无商品",
   "muzeUnlisted": "已不在商品列表",

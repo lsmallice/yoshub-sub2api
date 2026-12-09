@@ -24,12 +24,25 @@ func refillForecastHigh(c AccountRefillConfig, e AccountRefillEvaluation) bool {
 
 // Project future orders without advancing the persisted rotation or consuming
 // failed-order replacements. Existing pending jobs retain their saved capacity.
-func refillPlannedPurchasePlans(state *accountRefillState) []string {
+func refillPlannedPurchasePlans(state *accountRefillState) []refillRoute {
 	projection := *state
 	projection.Jobs = slices.Clone(state.Jobs)
-	plans := make([]string, max(1, state.Config.MaxReady))
+	held := newMuzeHolds()
+	for _, job := range state.Jobs {
+		if job.Provider == refillProviderMuze && job.pending() && job.SupplierID == "" {
+			held.add(muzeTier(job.muzeSKU()), job.muzeSKU())
+		}
+	}
+	plans := make([]refillRoute, max(1, state.Config.MaxReady))
 	for i := range plans {
-		plans[i] = nextRefillPurchasePlan(&projection)
+		plans[i] = nextRefillPurchaseRoute(&projection)
+		// Legacy tier selection may choose a version with its own capacity.
+		// Resolve it from the current catalog without making a purchase.
+		if plans[i].provider == refillProviderMuze {
+			if quotes, ok := allocateMuzeProducts(state.Muze.Products, []string{plans[i].plan}, false, held); ok {
+				plans[i].plan = quotes[0].muzeProductID
+			}
+		}
 		if replacement := nextRefillFailureReplacement(&projection); replacement >= 0 {
 			projection.Jobs[replacement].ReplacementPending = false
 		} else {
@@ -39,18 +52,22 @@ func refillPlannedPurchasePlans(state *accountRefillState) []string {
 	return plans
 }
 
-func refillCapacityGap(c AccountRefillConfig, inUse, capacity int, plannedPlans ...string) int {
+func refillCapacityGap(c AccountRefillConfig, inUse, capacity int, plannedPlans ...refillRoute) int {
 	if inUse <= 0 || float64(inUse)*100 < float64(capacity)*float64(c.TargetConcurrency) {
 		return 0
 	}
 	gap := float64(inUse)*100/float64(max(1, c.TargetConcurrency)) - float64(capacity)
 	added := 0
 	for needed := 1; needed <= max(1, c.MaxReady); needed++ {
-		plan := refillNextPlan(c, needed-1)
+		route := refillNextRoute(c, needed-1)
 		if needed <= len(plannedPlans) {
-			plan = plannedPlans[needed-1]
+			route = plannedPlans[needed-1]
 		}
-		added += max(1, c.importConcurrencyForPlan(plan))
+		concurrency := c.importConcurrencyForPlan(route.plan)
+		if route.provider == refillProviderMuze {
+			concurrency = c.importConcurrencyForMuzeProduct(route.plan)
+		}
+		added += max(1, concurrency)
 		if float64(added) >= gap {
 			return needed
 		}

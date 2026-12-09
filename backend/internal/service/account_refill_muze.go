@@ -291,10 +291,13 @@ func allocateMuzeProducts(products []MuzeProduct, plans []string, exact bool, he
 	quotes := make([]RefillQuote, 0, len(plans))
 	for _, requested := range plans {
 		tier := muzeTier(requested)
+		// Only the two historical automatic plan keys select across versions.
+		// Newly configured catalog products stay pinned to their exact SKU.
+		selectExact := exact || (requested != "pro5x" && requested != "pro20x")
 		var selected *MuzeProduct
 		for i := range products {
 			p := &products[i]
-			if tier == "" || muzeTier(p.Product) != tier || (exact && p.Product != requested) || p.Closed || p.Expired || p.BlockedReason != "" || p.AvailableNow <= 0 {
+			if tier == "" || muzeTier(p.Product) != tier || (selectExact && p.Product != requested) || p.Closed || p.Expired || p.BlockedReason != "" || p.AvailableNow <= 0 {
 				continue
 			}
 			if p.Remaining <= held.tier[tier] || p.Stock <= held.sku[p.Product] {
@@ -324,7 +327,7 @@ func (s *AccountRefillService) muzeReserved(ctx context.Context, state *accountR
 		}
 		for _, j := range other.Jobs {
 			if j.Provider == refillProviderMuze && j.pending() && j.SupplierID == "" {
-				held.add(j.Plan, j.muzeSKU())
+				held.add(muzeTier(j.muzeSKU()), j.muzeSKU())
 			}
 		}
 	}

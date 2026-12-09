@@ -75,7 +75,11 @@ func refillTimeoutCandidate(state *accountRefillState, jobs []AccountRefillJob, 
 			candidate = j
 		}
 	}
-	if candidate == nil || now.Before(deadline) || !slices.Contains([]string{"pro5x", "pro20x"}, candidate.Plan) {
+	if candidate == nil || now.Before(deadline) {
+		return nil
+	}
+	if !slices.Contains([]string{"pro5x", "pro20x"}, candidate.Plan) &&
+		!(candidate.Provider == refillProviderMuze && validMuzeProductID(candidate.muzeSKU())) {
 		return nil
 	}
 	return candidate
@@ -87,6 +91,9 @@ func applyRefillTimeoutRetry(state *accountRefillState, jobs []AccountRefillJob,
 	}
 	if job := refillTimeoutCandidate(state, jobs, now); job != nil {
 		route := refillRoute{job.Provider, job.Plan}
+		if job.Provider == refillProviderMuze && job.MuzeProductID != "" {
+			route.plan = job.MuzeProductID
+		}
 		if state.Config.RotationEnabled {
 			route = refillNextRoute(state.Config, state.RotationCursor)
 		}

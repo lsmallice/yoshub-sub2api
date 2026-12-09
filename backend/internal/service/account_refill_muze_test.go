@@ -77,7 +77,7 @@ func (a *muzeTestAdmin) SyncMuzeAccountLease(ctx context.Context, j AccountRefil
 		expires := &lease
 		updates := muzeLeaseUpdates(&j, account, *expires, now)
 		updates["refill_job_id"], updates["refill_supplier_id"] = j.ID, j.SupplierID
-		updates["refill_plan"], updates["import_source"] = j.Plan, "muze_api"
+		updates["refill_plan"], updates["import_source"] = j.muzeSKU(), "muze_api"
 		ApplyAccountExpiryExtra(account, updates)
 		return expires, nil
 	}

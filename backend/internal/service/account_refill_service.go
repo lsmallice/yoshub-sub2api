@@ -827,6 +827,9 @@ func (s *AccountRefillService) run(ctx context.Context, preview bool) error {
 			return persist()
 		}
 		orderProvider := primary
+		if orderProvider == refillProviderMuze {
+			plan = quote.Plan
+		}
 		if supplyFallback {
 			orderProvider = state.Config.backupProvider(primary)
 			plan = quote.Plan
@@ -874,7 +877,7 @@ func (s *AccountRefillService) run(ctx context.Context, preview bool) error {
 			Mode:               state.Config.Mode,
 			ReasonDetail:       accountRefillReasonDetail(state.Config, state.Evaluation),
 			ExpiryGraceMinutes: &graceMinutes,
-			GroupID:            state.Config.GroupID, Concurrency: state.Config.importConcurrencyForPlan(plan), DeliveryGroupIDs: slices.Clone(state.Config.DeliveryGroupIDs), DeliveryConfig: state.Config.Delivery,
+			GroupID:            state.Config.GroupID, Concurrency: state.Config.importConcurrencyForQuote(*quote), DeliveryGroupIDs: slices.Clone(state.Config.DeliveryGroupIDs), DeliveryConfig: state.Config.Delivery,
 			CreatedAt: now, UpdatedAt: now, NextAttemptAt: now}
 		if timeoutRetry {
 			job.TimeoutRetryOf = timeoutRetryID

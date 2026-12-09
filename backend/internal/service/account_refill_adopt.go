@@ -39,7 +39,7 @@ func (s *adminServiceImpl) SyncMuzeAccountLease(ctx context.Context, j AccountRe
 		expires = &lease
 		updates := muzeLeaseUpdates(&j, a, *expires, now)
 		updates["refill_job_id"], updates["refill_supplier_id"] = j.ID, j.SupplierID
-		updates["refill_plan"], updates["import_source"] = j.Plan, "muze_api"
+		updates["refill_plan"], updates["import_source"] = j.muzeSKU(), "muze_api"
 		if err := s.accountRepo.UpdateExtra(txctx, a.ID, updates); err != nil {
 			return nil, err
 		}

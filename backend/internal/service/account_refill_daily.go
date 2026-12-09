@@ -405,7 +405,7 @@ func (s *AccountRefillService) runRefillDailyScheduleEntry(ctx context.Context, 
 			Status: "submitting", Mode: "daily", Reason: "每日定时强制补号", Plan: quote.Plan, Price: quote.Price, PriceVersion: quote.PriceVersion,
 			ConfigRevision: state.Revision, RotationGeneration: state.RotationGeneration,
 			ReasonDetail:       fmt.Sprintf("北京时间 %s 定时补号，共 %d 个；忽略健康储备、待核对、在途上限和普通冷却。", due.Format("2006-01-02 15:04"), len(quotes)),
-			ExpiryGraceMinutes: &grace, GroupID: c.GroupID, Concurrency: c.importConcurrencyForPlan(quote.Plan),
+			ExpiryGraceMinutes: &grace, GroupID: c.GroupID, Concurrency: c.importConcurrencyForQuote(quote),
 			DeliveryGroupIDs: slices.Clone(c.DeliveryGroupIDs), DeliveryConfig: c.Delivery,
 			CreatedAt: now, UpdatedAt: now, NextAttemptAt: now})
 		stampFenduduJob(&jobs[len(jobs)-1], state)

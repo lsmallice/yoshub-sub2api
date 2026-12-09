@@ -30,6 +30,14 @@
             <p class="rounded-lg bg-primary-50 p-4 text-sm leading-6 text-primary-800 dark:bg-primary-900/20 dark:text-primary-200">{{ t('accountRefill.importHint', { minutes: form.import_expiry_grace_minutes }) }}</p>
           </div>
           <div v-show="activeTab === 'rules'" data-refill-tab="rules" class="space-y-5">
+            <div v-if="view.muze?.token_configured" class="space-y-2 rounded-lg border border-gray-200 p-4 text-xs dark:border-dark-700" data-testid="muze-catalog-settings">
+              <div class="flex flex-wrap items-center gap-3">
+                <span>Muze · {{ t('accountRefill.muzeUpdated') }} {{ date(view.muze.checked_at) }}</span>
+                <button type="button" class="text-primary-600 underline" :disabled="catalogBusy || busy || muzeDirty" data-testid="muze-rules-refresh" @click="refreshMuzeCatalog">{{ t('accountRefill.muzeRefresh') }}</button>
+                <span v-if="catalogError" role="alert" class="text-amber-700">{{ catalogError }}</span>
+              </div>
+              <p class="leading-5 text-gray-500">{{ t('accountRefill.muzeDynamicCatalogHint') }}</p>
+            </div>
             <div v-if="view.fendudu?.token_configured" class="flex flex-wrap items-center gap-3 text-xs">
               <span>{{ t('accountRefill.fenduduName') }} · {{ t('accountRefill.fenduduUpdated') }} {{ date(view.fendudu.checked_at) }}</span>
               <button type="button" class="text-primary-600 underline" :disabled="fenduduCatalogBusy || busy || fenduduDirty" data-testid="fendudu-rules-refresh" @click="refreshFenduduCatalog">{{ t('accountRefill.fenduduRefresh') }}</button>
@@ -118,7 +126,7 @@
                 <button type="button" class="btn btn-secondary" :disabled="index === 0" :aria-label="t('accountRefill.rotationUp')" @click="moveRotation(index)">↑</button>
                 <button type="button" class="btn btn-secondary" :disabled="form.rotation.length <= 1" @click="form.rotation.splice(index, 1)">{{ t('accountRefill.rotationRemove') }}</button>
               </div>
-              <button type="button" class="btn btn-secondary" data-testid="refill-rotation-add" :disabled="form.rotation.length >= 20" @click="form.rotation.push({ plan: form.primary_provider === 'fendudu' ? form.plan || fenduduProducts[0]?.product || '' : 'pro5x', count: 1 })">{{ t('accountRefill.rotationAdd') }}</button>
+              <button type="button" class="btn btn-secondary" data-testid="refill-rotation-add" :disabled="form.rotation.length >= 20" @click="form.rotation.push({ plan: ['fendudu', 'muze'].includes(form.primary_provider || '') ? form.plan || plansForProvider(form.primary_provider)[0] || '' : 'pro5x', count: 1 })">{{ t('accountRefill.rotationAdd') }}</button>
               <p class="text-sm font-medium" data-testid="refill-rotation-preview">{{ rotationPreview }} → {{ t('accountRefill.rotationRepeat') }}</p>
               <p v-if="view.config.rotation_enabled" class="text-sm text-gray-500">{{ t('accountRefill.rotationNext') }}: {{ providerLabel(view.next_provider || view.config.primary_provider) }} · {{ view.next_plan }} · {{ t('accountRefill.rotationPosition', { position: view.rotation_cursor + 1 }) }}</p>
             </div>
@@ -204,7 +212,7 @@
               <div v-if="form.delivery.proxy_mode === 'specified'"><span class="input-label">{{ t('accountRefill.proxy_id') }}</span><ProxySelector :model-value="form.delivery.proxy_id" :proxies="manualProxies" :disabled="busy" @update:model-value="form.delivery.proxy_id = $event; if ($event === null) form.delivery.proxy_mode = 'direct'" /><p class="input-hint">{{ t('ovhIPv6.refillSpecifiedHint') }}</p></div>
               <p v-if="form.delivery.proxy_mode === 'ovh_ipv6_backup' || form.delivery.proxy_mode === 'ovh_ipv6_next'" class="input-hint self-center">{{ t('accountRefill.backupPoolHint') }}</p>
               <AccountIPv6RotationControl v-if="form.delivery.ipv6_rotation" v-model="form.delivery.ipv6_rotation" prefix="refill" :disabled="busy" class="sm:col-span-2" />
-              <label v-for="plan in refillPlans" :key="plan"><span class="input-label">{{ planLabel(plan) }} · {{ t('accountRefill.import_concurrency') }}</span><input v-if="form.plan_import_concurrency" :value="form.plan_import_concurrency[plan] ?? form.import_concurrency" @input="form.plan_import_concurrency[plan] = Number(($event.target as HTMLInputElement).value)" type="number" min="1" max="10000" step="1" class="input" :data-testid="`refill-concurrency-${plan}`" /></label>
+              <label v-for="plan in refillPlans" :key="plan"><span class="input-label">{{ planLabel(plan) }} · {{ t('accountRefill.import_concurrency') }}</span><input v-if="form.plan_import_concurrency" :value="configuredConcurrency(form, plan)" @input="form.plan_import_concurrency[plan] = Number(($event.target as HTMLInputElement).value)" type="number" min="1" max="10000" step="1" class="input" :data-testid="`refill-concurrency-${plan}`" /></label>
               <label v-for="field in deliveryFields" :key="field.key"><span class="input-label">{{ t(`accountRefill.${field.key}`) }}</span><input v-model.number="form.delivery[field.key]" type="number" min="0" :max="field.max" :step="field.step" class="input" /></label>
               <label><span class="input-label">{{ t('accountRefill.status') }}</span><select v-model="form.delivery.status" class="input"><option value="active">{{ t('accountRefill.active') }}</option><option value="inactive">{{ t('accountRefill.inactive') }}</option></select></label>
               <label><span class="input-label">{{ t('accountRefill.expiry_mode') }}</span><select v-model="form.delivery.expiry_mode" class="input" data-testid="refill-expiry-mode" @change="onExpiryModeChange"><option value="rental">{{ t('accountRefill.rental') }}</option><option value="fixed">{{ t('accountRefill.fixedExpiry') }}</option><option value="health_duration">{{ t('accountRefill.healthDuration') }}</option></select></label>
@@ -339,7 +347,7 @@
           <p class="font-medium">{{ t('accountRefill.manualSavedSettings') }}</p>
           <dl class="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div><dt class="text-gray-500">{{ t('accountRefill.deliveryGroups') }}</dt><dd>{{ manualGroups }}</dd></div>
-            <div><dt class="text-gray-500">{{ t('accountRefill.import_concurrency') }}</dt><dd data-testid="refill-manual-concurrency">{{ view.config.plan_import_concurrency?.[manualTier] ?? view.config.import_concurrency }}</dd></div>
+            <div><dt class="text-gray-500">{{ t('accountRefill.import_concurrency') }}</dt><dd data-testid="refill-manual-concurrency">{{ configuredConcurrency(view.config, manualPlan, isMuze) }}</dd></div>
             <div><dt class="text-gray-500">{{ t('admin.accounts.privacyProtection') }}</dt><dd>{{ t(view.config.delivery.privacy_enabled !== false ? 'common.enabled' : 'common.disabled') }}</dd></div>
             <div><dt class="text-gray-500">{{ t('admin.accounts.openai.flattenNamespaces') }}</dt><dd data-testid="refill-manual-flatten-namespaces">{{ t(view.config.delivery.openai_responses_flatten_namespaces === true ? 'common.enabled' : 'common.disabled') }}</dd></div>
             <div><dt class="text-gray-500">{{ t('admin.accounts.openai.codexRequestCompression') }}</dt><dd data-testid="refill-manual-codex-compression">{{ t(view.config.delivery.codex_request_compression === true ? 'common.enabled' : 'common.disabled') }}</dd></div>
@@ -577,12 +585,12 @@ function canBuyMuze(item?: MuzeProduct) {
   return !!item && item.available_now > 0 && !item.closed && !item.expired && !item.blocked_reason
 }
 function preferredMuzeProduct(tier?: string) {
+  if (tier && !basePlans.includes(tier)) return muzeProducts.value.find(p => p.product === tier)
   const candidates = muzeProducts.value.filter(p => (p.plan || p.product) === tier)
   const standard = candidates.find(p => p.product === tier)
   return canBuyMuze(standard) ? standard : candidates.find(canBuyMuze) || standard || candidates[0]
 }
 const muzeProduct = computed(() => muzeProducts.value.find(p => p.product === manualPlan.value))
-const manualTier = computed(() => isMuze.value ? (muzeProduct.value?.plan || manualPlan.value) : manualPlan.value)
 const manualProviderName = computed(() => providerLabel(manualProvider.value))
 const manualRequests = ref<ManualRefillRequest[]>([])
 const manualPending = computed(() => manualRequests.value.find(request => request.group_id === selectedGroup.value && request.provider === manualProvider.value))
@@ -616,21 +624,35 @@ const fenduduPlanLabel = (value: string) => {
   const item = fenduduProducts.value.find(p => p.product === value)
   return item?.label && item.label !== value ? `${item.label} (${value})` : value
 }
-const planLabel = (value: string, provider?: string) => provider === 'fendudu' ? fenduduPlanLabel(value) : ({ pro5x: 'Pro5x', pro20x: 'Pro20x', pro50x: 'Pro50x', promax: 'Pro Max' })[value] || fenduduPlanLabel(value)
-const plansForProvider = (provider?: string, selected?: string) => provider === 'fendudu'
-  ? [...new Set([...fenduduProducts.value.map(p => p.product), ...(selected ? [selected] : [])])]
+const muzePlanLabel = (value: string) => {
+  const item = muzeProducts.value.find(p => p.product === value)
+  if (basePlans.includes(value)) return `${value === 'pro5x' ? 'Pro5x' : 'Pro20x'} · ${t('accountRefill.muzeLegacyTier')}`
+  return item ? (item.label && item.label !== value ? `${item.label} (${value})` : value) : `${value} · ${t('accountRefill.muzeUnlisted')}`
+}
+const planLabel = (value: string, provider?: string) => provider === 'fendudu' ? fenduduPlanLabel(value)
+  : provider === 'muze' ? muzePlanLabel(value)
+  : muzeProducts.value.some(p => p.product === value) && !basePlans.includes(value) ? `Muze · ${muzePlanLabel(value)}`
+  : ({ pro5x: 'Pro5x', pro20x: 'Pro20x', pro50x: 'Pro50x', promax: 'Pro Max' })[value] || fenduduPlanLabel(value)
+const plansForProvider = (provider?: string, selected?: string) => provider === 'fendudu' || provider === 'muze'
+  ? [...new Set([...(provider === 'muze' ? [...basePlans, ...muzeProducts.value.map(p => p.product)] : fenduduProducts.value.map(p => p.product)), ...(selected ? [selected] : [])])]
   : basePlans
 const validStoredFenduduPlan = (plan: string) => /^[a-zA-Z0-9_-]{1,128}$/.test(plan) && !['__proto__', 'constructor', 'prototype'].includes(plan) && !/rvak_/i.test(plan)
+const validStoredMuzePlan = (plan: string) => /^[a-zA-Z0-9_-]{1,128}$/.test(plan) && !['__proto__', 'constructor', 'prototype'].includes(plan) && !/^tk_/i.test(plan)
+const validProviderPlan = (provider: string | undefined, plan: string) => provider === 'muze' ? validStoredMuzePlan(plan) : provider === 'fendudu' ? validStoredFenduduPlan(plan) : basePlans.includes(plan)
+function configuredConcurrency(config: RefillConfig, product: string, muze = muzeProducts.value.some(p => p.product === product)) {
+  const tier = muze ? muzeProducts.value.find(p => p.product === product)?.plan || product.replace(/^(pro[1-9][0-9]*x)v[1-9][0-9]*$/, '$1') : product
+  return config.plan_import_concurrency?.[product] ?? config.plan_import_concurrency?.[tier] ?? config.import_concurrency
+}
 const refillPlans = computed(() => {
   const c = form.value
-  const primaryPlans = c?.primary_provider === 'fendudu' ? [c.plan, ...(c.daily_schedules || []).map(row => row.plan)] : []
-  const rotationPlans = (c?.rotation || []).filter(step => (step.provider || c?.primary_provider) === 'fendudu').map(step => step.plan)
-  return [...new Set([...basePlans, ...fenduduProducts.value.map(p => p.product), ...primaryPlans, ...rotationPlans,
+  const primaryPlans = ['fendudu', 'muze'].includes(c?.primary_provider || '') && c ? [c.plan, ...(c.daily_schedules || []).map(row => row.plan)] : []
+  const rotationPlans = (c?.rotation || []).filter(step => ['fendudu', 'muze'].includes(step.provider || c?.primary_provider || '')).map(step => step.plan)
+  return [...new Set([...basePlans, ...muzeProducts.value.map(p => p.product), ...fenduduProducts.value.map(p => p.product), ...primaryPlans, ...rotationPlans,
     ...Object.keys(c?.plan_import_concurrency || {}), ...Object.keys(c?.plan_quota_thresholds || {})])].filter(Boolean)
 })
 const legacyFendudu = (job: RefillJob) => job.provider === 'fendudu' && job.fendudu_version !== 2
 const providerLabel = (value?: string) => value === 'fendudu' ? t('accountRefill.fenduduName') : value === '558669' ? '558669' : value === 'muze' ? 'Muze' : '1208'
-const rotationPreview = computed(() => form.value?.rotation?.map(step => `${providerLabel(step.provider || form.value?.primary_provider)} · ${planLabel(step.plan)} × ${step.count}`).join(' → '))
+const rotationPreview = computed(() => form.value?.rotation?.map(step => `${providerLabel(step.provider || form.value?.primary_provider)} · ${planLabel(step.plan, step.provider || form.value?.primary_provider)} × ${step.count}`).join(' → '))
 const dirty = computed(() => !!form.value && (JSON.stringify(form.value) !== saved.value || token.value !== '' || webhook.value !== '' || qqSecret.value !== '' || mapping.value !== JSON.stringify(form.value.delivery.model_mapping || {}, null, 2)))
 const usageItems = computed(() => {
   const v = view.value
@@ -701,8 +723,8 @@ async function download(job: RefillJob) {
 const elapsed = (job: RefillJob) => { const seconds = Math.max(0, Math.floor(((job.finished_at ? Date.parse(job.finished_at) : now.value) - Date.parse(job.created_at)) / 1000)); return `${Math.floor(seconds / 60)}m ${seconds % 60}s` }
 function initializeRotation() {
   if (form.value?.rotation_enabled && !form.value.rotation?.length) {
-    form.value.rotation = form.value.primary_provider === 'fendudu'
-      ? [{ plan: form.value.plan || fenduduProducts.value[0]?.product || '', count: 1 }]
+    form.value.rotation = ['fendudu', 'muze'].includes(form.value.primary_provider || '')
+      ? [{ plan: form.value.plan || plansForProvider(form.value.primary_provider)[0] || '', count: 1 }]
       : [{ plan: 'pro20x', count: 1 }, { plan: 'pro5x', count: 2 }]
   }
 }
@@ -872,7 +894,7 @@ async function save() {
   if (!Number.isInteger(form.value.timeout_retry_minutes) || form.value.timeout_retry_minutes! < 1 || form.value.timeout_retry_minutes! > 1440) {
     return saveError(t('accountRefill.timeoutRetryInvalid'), 'rules')
   }
-  if ((form.value.daily_schedules?.length || 0) > 20 || form.value.daily_schedules?.some(daily => !/^([01]\d|2[0-3]):[0-5]\d$/.test(daily.time) || !Number.isInteger(daily.quantity) || daily.quantity < 1 || daily.quantity > 100 || !(daily.plan === '' || (form.value?.primary_provider === 'fendudu' ? validStoredFenduduPlan(daily.plan) : basePlans.includes(daily.plan))))) {
+  if ((form.value.daily_schedules?.length || 0) > 20 || form.value.daily_schedules?.some(daily => !/^([01]\d|2[0-3]):[0-5]\d$/.test(daily.time) || !Number.isInteger(daily.quantity) || daily.quantity < 1 || daily.quantity > 100 || !(daily.plan === '' || validProviderPlan(form.value?.primary_provider, daily.plan)))) {
     return saveError(t('accountRefill.dailyInvalid'), 'rules')
   }
   let parsed: unknown
@@ -933,7 +955,7 @@ watch([is558669, selectedGroup, () => view.value?.supplier_558669?.token_configu
   catalog558669Request++; catalog558669Busy.value = false; catalog558669Error.value = ''
   if (props.show && is558669.value && selectedGroup.value > 0 && view.value?.supplier_558669?.token_configured) void refresh558669Catalog()
 })
-const showMuzeCatalog = computed(() => isMuze.value || (activeTab.value === 'notifications' && !!form.value?.notifications.muze_remaining?.enabled))
+const showMuzeCatalog = computed(() => isMuze.value || activeTab.value === 'rules' || activeTab.value === 'delivery' || (activeTab.value === 'notifications' && !!form.value?.notifications.muze_remaining?.enabled))
 watch([showMuzeCatalog, selectedGroup, () => view.value?.muze?.token_configured, () => props.show], () => {
   catalogRequest++; catalogBusy.value = false; catalogError.value = ''
   if (props.show && showMuzeCatalog.value && selectedGroup.value > 0 && view.value?.muze?.token_configured) void refreshMuzeCatalog()

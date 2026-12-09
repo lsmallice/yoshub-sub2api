@@ -34,9 +34,6 @@ func invalidManualRefill(message string) error {
 func validateManualRefillRequest(r ManualAccountRefillRequest, now time.Time) error {
 	parts := strings.Split(r.RequestID, ":")
 	validPlan := validRefillProviderPlan(r.Provider, r.Plan)
-	if r.Provider == refillProviderMuze {
-		validPlan = validMuzeIdentifier(r.Plan, false) && muzeTier(r.Plan) != ""
-	}
 	if (r.Provider != "" && r.Provider != refillProviderMuze && r.Provider != refillProvider558669 && r.Provider != refillProviderFendudu) || len(parts) != 2 || len(parts[0]) != 13 || len(parts[1]) != 36 || r.Revision < 1 || !validPlan {
 		return invalidManualRefill("手动补号参数无效")
 	}
@@ -174,7 +171,7 @@ func (s *AccountRefillService) Manual(ctx context.Context, request ManualAccount
 		job := AccountRefillJob{ID: jobID, Provider: request.Provider, ManualRequestID: request.RequestID, ConfigRevision: request.Revision, Force: request.Force,
 			Status: "submitting", Reason: "手动补号", Plan: quote.Plan, Price: quote.Price, PriceVersion: quote.PriceVersion,
 			ReasonDetail:       "管理员手动提交 1 个账号，沿用提交时保存的推送设置。",
-			ExpiryGraceMinutes: &grace, GroupID: c.GroupID, Concurrency: c.importConcurrencyForPlan(quote.Plan),
+			ExpiryGraceMinutes: &grace, GroupID: c.GroupID, Concurrency: c.importConcurrencyForQuote(*quote),
 			DeliveryGroupIDs: slices.Clone(c.DeliveryGroupIDs), DeliveryConfig: c.Delivery,
 			CreatedAt: now, UpdatedAt: now, NextAttemptAt: now}
 		if request.Force {

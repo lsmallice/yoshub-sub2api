@@ -310,6 +310,9 @@ func validFenduduPlan(plan string) bool {
 		plan != "__proto__" && plan != "constructor" && plan != "prototype"
 }
 func validRefillProviderPlan(provider, plan string) bool {
+	if provider == refillProviderMuze {
+		return validMuzeProductID(plan)
+	}
 	if provider == refillProviderFendudu {
 		return validFenduduPlan(plan)
 	}

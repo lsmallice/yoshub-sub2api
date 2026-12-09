@@ -63,6 +63,8 @@ export default {
   "fallbackInvalid": "Failures must be an integer from 1 to 100; wait time must be an integer from 1 to 1440 minutes.",
   "muzeConnectionSettings": "Muze connection settings",
   "muzeUpdated": "Products updated at",
+  "muzeDynamicCatalogHint": "Products refresh every 5 minutes and when opening rules, delivery or manual refill. New products appear in plan, rotation, concurrency and quota settings. Unset values inherit tier or group defaults. Saved settings survive delisting; availability is rechecked before purchase.",
+  "muzeLegacyTier": "Automatically select a version",
   "muzeRefresh": "Refresh products",
   "muzeCatalogEmpty": "No products available",
   "muzeUnlisted": "No longer listed",

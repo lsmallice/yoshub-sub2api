@@ -113,14 +113,23 @@ func newHTTPMuzeProvider() *httpMuzeProvider {
 	return &httpMuzeProvider{base: muzeProviderURL, client: &http.Client{Timeout: 25 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
 }
 
-// The supplier shares prepaid quota across versions of the same local tier.
-var muzeTierPattern = regexp.MustCompile(`^(pro5x|pro20x|pro50x)(?:v[1-9][0-9]*)?$`)
+// Numeric Pro tiers share their allowance across versions. Opaque catalog IDs
+// remain independent; a similar name alone does not establish shared quota.
+var muzeTierPattern = regexp.MustCompile(`^(pro[1-9][0-9]*x)(?:v[1-9][0-9]*)?$`)
+
+func validMuzeProductID(product string) bool {
+	return validMuzeIdentifier(product, false) && !strings.HasPrefix(strings.ToLower(product), "tk_") &&
+		product != "__proto__" && product != "constructor" && product != "prototype"
+}
 
 func muzeTier(product string) string {
+	if !validMuzeProductID(product) {
+		return ""
+	}
 	if matches := muzeTierPattern.FindStringSubmatch(product); matches != nil {
 		return matches[1]
 	}
-	return ""
+	return product
 }
 
 func (j AccountRefillJob) muzeSKU() string {
@@ -231,7 +240,7 @@ func (p *httpMuzeProvider) Products(ctx context.Context, token string) ([]MuzePr
 	products := make([]MuzeProduct, 0, len(data.Products))
 	seen := map[string]bool{}
 	for _, r := range data.Products {
-		if !validMuzeIdentifier(r.ID, false) {
+		if !validMuzeProductID(r.ID) {
 			return nil, errors.New("muze 商品标识无效")
 		}
 		if seen[r.ID] || r.Remaining == nil || r.CardStock == nil || *r.Remaining < 0 || *r.CardStock < 0 {
@@ -240,8 +249,9 @@ func (p *httpMuzeProvider) Products(ctx context.Context, token string) ([]MuzePr
 		seen[r.ID] = true
 		mode := r.Mode
 		tier := muzeTier(r.ID)
-		if mode == "" && tier != "" {
-			// Only the original, documented SKUs have an implicit purchase protocol.
+		if mode == "" && muzeTierPattern.MatchString(r.ID) {
+			// The documented numeric Pro standard/V2 naming has a known protocol.
+			// Opaque product IDs must advertise their purchase mode explicitly.
 			switch r.ID {
 			case tier:
 				mode = "standard"
@@ -257,8 +267,8 @@ func (p *httpMuzeProvider) Products(ctx context.Context, token string) ([]MuzePr
 			item.BlockedReason = "该套餐已到期"
 		case r.Closed:
 			item.BlockedReason = "号商已暂停该商品接单"
-		case tier == "" || (mode != "studio" && mode != "standard"):
-			item.BlockedReason = "此商品暂未匹配到可用补号规则"
+		case mode != "studio" && mode != "standard":
+			item.BlockedReason = "号商未提供可识别的购买模式，请联系号商确认"
 		case item.Stock == 0:
 			item.BlockedReason = "该套餐当前无库存"
 		case item.Remaining == 0:

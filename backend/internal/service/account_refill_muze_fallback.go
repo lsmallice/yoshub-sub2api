@@ -237,7 +237,7 @@ func (s *AccountRefillService) runMuzeFallback(ctx context.Context, state *accou
 		MuzeConnectionID: connectionID, MuzeProductID: quote.muzeProductID, MuzeStudio: quote.muzeStudio, ConfigRevision: state.Revision,
 		Status: "submitting", Plan: "pro20x", Mode: c.Mode, RotationGeneration: state.RotationGeneration,
 		Reason: refillProviderName(provider) + "自动备用补号", ReasonDetail: fmt.Sprintf("%s。%s 原任务 %s 继续核对，%s 补入 1 个 Pro20x。", reason, refillProviderName(sourceJob.Provider), refillSupplierTaskID(sourceJob), refillProviderName(provider)),
-		GroupID: c.GroupID, Concurrency: c.importConcurrencyForPlan("pro20x"), DeliveryGroupIDs: slices.Clone(c.DeliveryGroupIDs),
+		GroupID: c.GroupID, Concurrency: c.importConcurrencyForQuote(*quote), DeliveryGroupIDs: slices.Clone(c.DeliveryGroupIDs),
 		DeliveryConfig: c.Delivery, ExpiryGraceMinutes: &grace, CreatedAt: now, UpdatedAt: now, NextAttemptAt: now}
 	for i := range state.Jobs {
 		j := &state.Jobs[i]
