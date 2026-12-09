@@ -121,7 +121,7 @@ func (c AccountRefillConfig) Validate() error {
 	if v := c.EmergencyConcurrency; v != nil && (v.Limit < 0 || v.Limit > 10000 || v.Enabled && v.Limit < 1) {
 		return errors.New("应急并发须为 1–10000 的整数")
 	}
-	if c.PrimaryProvider != "" && c.PrimaryProvider != "1208" && c.PrimaryProvider != refillProviderMuze && c.PrimaryProvider != refillProvider558669 {
+	if c.PrimaryProvider != "" && c.PrimaryProvider != "1208" && c.PrimaryProvider != refillProviderMuze && c.PrimaryProvider != refillProvider558669 && c.PrimaryProvider != refillProviderFendudu {
 		return errors.New("无效的主号商")
 	}
 	if err := c.MuzeFallback.validate(); err != nil {
@@ -137,8 +137,8 @@ func (c AccountRefillConfig) Validate() error {
 		return errors.New("补号超时重试时间须为 1–1440 分钟")
 	}
 	for plan, concurrency := range c.PlanImportConcurrency {
-		if (plan != "pro5x" && plan != "pro20x") || concurrency < 1 || concurrency > 10000 {
-			return errors.New("套餐账号并发仅支持 Pro5x 和 Pro20x，须为 1–10000")
+		if !validFenduduPlan(plan) || concurrency < 1 || concurrency > 10000 {
+			return errors.New("套餐账号并发须选择有效套餐，范围为 1–10000")
 		}
 	}
 	if err := validateRefillPlanQuotas(c); err != nil {
@@ -156,7 +156,7 @@ func (c AccountRefillConfig) Validate() error {
 	if math.IsNaN(c.Notifications.LowBalanceThreshold) || math.IsInf(c.Notifications.LowBalanceThreshold, 0) || c.Notifications.LowBalanceThreshold < 0 || c.Notifications.LowBalanceThreshold > 1e7 {
 		return errors.New("余额预警阈值须为 0–10000000 积分")
 	}
-	if c.GroupID <= 0 || !slices.Contains([]string{"pro5x", "pro20x"}, c.Plan) ||
+	if c.GroupID <= 0 || !validRefillProviderPlan(c.automaticProvider(), c.Plan) ||
 		!slices.Contains([]string{"capacity", "fixed", "interval"}, c.Mode) || !slices.Contains(c.DeliveryGroupIDs, c.GroupID) || len(c.DeliveryGroupIDs) > 100 ||
 		c.MaxInFlight < 1 || c.MaxInFlight > 20 || c.IntervalMinutes < 1 || c.IntervalMinutes > 10080 || c.IntervalQuantity < 1 || c.IntervalQuantity > 100 ||
 		c.MinReady < 1 || c.MaxReady < c.MinReady || c.MaxReady > 100 ||
@@ -246,6 +246,8 @@ type AccountRefillJob struct {
 	Provider               string                      `json:"provider,omitempty"`
 	MuzeProductID          string                      `json:"muze_product_id,omitempty"`
 	MuzeStudio             bool                        `json:"muze_studio,omitempty"`
+	FenduduVersion         int                         `json:"fendudu_version,omitempty"`
+	FenduduConnectionID    string                      `json:"fendudu_connection_id,omitempty"`
 	MuzeConnectionID       string                      `json:"muze_connection_id,omitempty"`
 	MuzeReloginAttempts    int                         `json:"muze_relogin_attempts,omitempty"`
 	MuzeReloginLastAt      *time.Time                  `json:"muze_relogin_last_at,omitempty"`
@@ -350,6 +352,7 @@ type accountRefillState struct {
 	Supplier558669        refill558669State                           `json:"supplier_558669,omitempty"`
 	MuzeFallback          accountRefillMuzeFallbackState              `json:"muze_fallback"`
 	WorkdayCalendar       *refillWorkdayCalendar                      `json:"workday_calendar,omitempty"`
+	Fendudu               fenduduRefillState                          `json:"fendudu_v2"`
 	Muze                  muzeRefillState                             `json:"muze"`
 	DailyScheduleStatus   AccountRefillDailyScheduleStatus            `json:"daily_schedule_status"`
 	DailyScheduleStatuses map[string]AccountRefillDailyScheduleStatus `json:"daily_schedule_statuses,omitempty"`

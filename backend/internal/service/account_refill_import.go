@@ -54,6 +54,9 @@ func (s *AccountRefillService) buildRefillDeliveryInput(ctx context.Context, j *
 	extra := map[string]any{"same_account_retry_count": j.DeliveryConfig.sameAccountRetryCount(), "refill_job_id": j.ID, "refill_supplier_id": j.SupplierID, "import_source": "llmrefund_api",
 		"refill_plan":            j.Plan,
 		"codex_fingerprint_mode": j.DeliveryConfig.FingerprintMode, "openai_oauth_responses_websockets_v2_enabled": j.DeliveryConfig.WSMode != "off", "openai_oauth_responses_websockets_v2_mode": j.DeliveryConfig.WSMode}
+	if j.Provider == refillProviderFendudu {
+		extra["import_source"] = "fendudu_api"
+	}
 	if j.Provider == refillProviderMuze {
 		extra["import_source"] = "muze_api"
 	}

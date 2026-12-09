@@ -184,3 +184,39 @@ func (s *adminServiceImpl) RecordExpiredRefillAccount(ctx context.Context, id in
 	})
 	return err
 }
+
+func (s *adminServiceImpl) SyncFenduduAccountLease(ctx context.Context, j AccountRefillJob, cycle *fenduduCycle, now time.Time) (*int64, error) {
+	if !j.activeFendudu() || j.ID == "" || j.AccountID <= 0 || (j.Status != "imported" && j.Status != "delivery_expired") {
+		return nil, errors.New("fendudu账号尚未完成交付核对")
+	}
+	if err := validateFenduduCycle(cycle, j); err != nil {
+		return nil, err
+	}
+	if !cycle.Pushed || (cycle.AccountID != "" && cycle.AccountID != strconv.FormatInt(j.AccountID, 10)) {
+		return nil, errors.New("fendudu订单与已交付账号不匹配")
+	}
+	var expires *int64
+	_, err := s.scopedAdminTransaction(ctx, j.AccountID, false, func(txctx context.Context) (*Account, error) {
+		a, err := s.accountRepo.GetByID(txctx, j.AccountID)
+		if err != nil {
+			return nil, err
+		}
+		if err := validateFenduduPushedAccount(a, &j, cycle, now); err != nil {
+			return nil, err
+		}
+		a.Extra = maps.Clone(a.Extra)
+		if a.Extra == nil {
+			a.Extra = map[string]any{}
+		}
+		lease := fenduduEffectiveLease(&j, cycle, a)
+		expires = &lease
+		updates := fenduduLeaseUpdates(&j, a, *expires, now)
+		updates["refill_job_id"], updates["refill_supplier_id"] = j.ID, j.SupplierID
+		updates["refill_plan"], updates["import_source"] = j.Plan, "fendudu_api"
+		if err := s.accountRepo.UpdateExtra(txctx, a.ID, updates); err != nil {
+			return nil, err
+		}
+		return s.accountRepo.GetByID(txctx, a.ID)
+	})
+	return expires, err
+}

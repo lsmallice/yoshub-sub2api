@@ -20,7 +20,7 @@ func TestRefillPlanConcurrencyValidationAndLegacyFallback(t *testing.T) {
 	require.Equal(t, 60, c.importConcurrencyForPlan("pro20x"))
 	delete(c.PlanImportConcurrency, "pro20x")
 	require.Equal(t, 77, c.importConcurrencyForPlan("pro20x"))
-	for _, overrides := range []map[string]int{{"unknown": 50}, {"pro5x": 0}, {"pro20x": -1}, {"pro5x": 10001}} {
+	for _, overrides := range []map[string]int{{"invalid/plan": 50}, {"__proto__": 50}, {"pro5x": 0}, {"pro20x": -1}, {"pro5x": 10001}} {
 		c.PlanImportConcurrency = overrides
 		require.Error(t, c.Validate())
 	}

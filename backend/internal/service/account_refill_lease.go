@@ -20,17 +20,19 @@ func (s *AccountRefillService) syncSourceLeases(ctx context.Context, token strin
 	if !ok {
 		return true
 	}
-	var eligible, muze []int
+	var eligible, muze, fendudu []int
 	for i, j := range state.Jobs {
-		if (j.Status == "imported" || (j.Provider == refillProviderMuze && j.Status == "delivery_expired")) && j.AccountID > 0 && j.SupplierID != "" {
+		if (j.Status == "imported" || ((j.Provider == refillProviderMuze || j.activeFendudu()) && j.Status == "delivery_expired")) && j.AccountID > 0 && j.SupplierID != "" {
 			if j.Provider == refillProviderMuze {
 				muze = append(muze, i)
+			} else if j.activeFendudu() {
+				fendudu = append(fendudu, i)
 			} else if j.Provider == "" {
 				eligible = append(eligible, i)
 			}
 		}
 	}
-	if len(eligible)+len(muze) == 0 {
+	if len(eligible)+len(muze)+len(fendudu) == 0 {
 		state.LeaseSyncMessage = "暂无可由 Key 同步的 API 订单；网站推送账号使用导入时记录的租期"
 		return true
 	}
@@ -39,6 +41,9 @@ func (s *AccountRefillService) syncSourceLeases(ctx context.Context, token strin
 	selected := make([]int, 0, 5)
 	for n := 0; n < min(len(muze), 2); n++ {
 		selected = append(selected, muze[(state.Muze.LeaseSyncCursor+n)%len(muze)])
+	}
+	for n := 0; n < min(len(fendudu), 2); n++ {
+		selected = append(selected, fendudu[(state.Fendudu.LeaseSyncCursor+n)%len(fendudu)])
 	}
 	primaryCount := min(len(eligible), 5-len(selected))
 	for n := 0; n < primaryCount; n++ {
@@ -82,6 +87,39 @@ func (s *AccountRefillService) syncSourceLeases(ctx context.Context, token strin
 					}
 				}
 			}
+		} else if j.activeFendudu() {
+			if now.Before(state.Fendudu.RetryAt) {
+				continue
+			}
+			var secret string
+			secret, err = s.encryptor.Decrypt(state.Fendudu.EncryptedToken)
+			if err == nil {
+				var cycle *fenduduCycle
+				cycle, err = s.fenduduClient().Cycle(ctx, secret, j.SupplierID)
+				if err == nil {
+					err = validateFenduduCycle(cycle, *j)
+				}
+				if err == nil {
+					j.SupplierStatus = cycle.Status
+					if at := cycle.expiresAt(); at != nil {
+						j.SupplierExpiresAt = at
+					}
+					if syncer, ok := s.admin.(interface {
+						SyncFenduduAccountLease(context.Context, AccountRefillJob, *fenduduCycle, time.Time) (*int64, error)
+					}); ok {
+						var expires *int64
+						expires, err = syncer.SyncFenduduAccountLease(ctx, *j, cycle, now)
+						if err == nil {
+							remote = &RefillProviderJob{ID: cycle.ID, ExpiresAt: expires}
+							if native := cycle.expiresAt(); native != nil {
+								j.SupplierExpiresAt = native
+							}
+						}
+					} else {
+						err = errors.New("fendudu租期核对服务不可用")
+					}
+				}
+			}
 		} else if token != "" {
 			matches, matchErr := s.accounts.FindByExtraField(ctx, "refill_job_id", j.ID)
 			if matchErr != nil || len(matches) != 1 || matches[0].ID != j.AccountID {
@@ -94,6 +132,8 @@ func (s *AccountRefillService) syncSourceLeases(ctx context.Context, token strin
 		if errors.As(err, &providerErr) && providerErr.code == 429 {
 			if j.Provider == refillProviderMuze {
 				state.Muze.RetryAt = now.Add(refillRetryDelay(err, 1))
+			} else if j.activeFendudu() {
+				state.Fendudu.RetryAt = now.Add(refillRetryDelay(err, 1))
 			} else {
 				state.ProviderRetryAt = now.Add(refillRetryDelay(err, 1))
 			}
@@ -107,7 +147,7 @@ func (s *AccountRefillService) syncSourceLeases(ctx context.Context, token strin
 			}
 			continue
 		}
-		if j.Provider != refillProviderMuze {
+		if j.Provider != refillProviderMuze && !j.activeFendudu() {
 			j.SupplierExpiresAt = remote.ExpiresAt
 			updates := map[string]any{AccountSourceExpiryExtraKey: *remote.ExpiresAt, AccountSourceExpiryOriginExtraKey: "supplier_api", AccountSourceExpiryCheckedExtraKey: now.UTC().Format(time.RFC3339)}
 			if err := writer.UpdateExtra(ctx, j.AccountID, updates); err != nil {
@@ -123,6 +163,9 @@ func (s *AccountRefillService) syncSourceLeases(ctx context.Context, token strin
 	}
 	if len(muze) > 0 {
 		state.Muze.LeaseSyncCursor = (state.Muze.LeaseSyncCursor + 2) % len(muze)
+	}
+	if len(fendudu) > 0 {
+		state.Fendudu.LeaseSyncCursor = (state.Fendudu.LeaseSyncCursor + 2) % len(fendudu)
 	}
 	state.LeaseSyncMessage = fmt.Sprintf("API 订单租期同步：成功 %d，未更新 %d；网站推送账号使用导入租期", synced, failed)
 	return true

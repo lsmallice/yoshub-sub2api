@@ -13,8 +13,8 @@ type AccountRefillQuotaThreshold struct {
 
 func validateRefillPlanQuotas(c AccountRefillConfig) error {
 	for plan, threshold := range c.PlanQuotaThresholds {
-		if plan != "pro5x" && plan != "pro20x" {
-			return errors.New("套餐额度阈值仅支持 Pro5x 和 Pro20x")
+		if !validFenduduPlan(plan) {
+			return errors.New("套餐额度阈值须选择有效套餐")
 		}
 		for _, value := range []float64{threshold.MinRemaining5h, threshold.MinRemaining7d} {
 			if math.IsNaN(value) || math.IsInf(value, 0) || value < 0 || value > 100 {
@@ -30,6 +30,10 @@ func normalizeRefillPlan(value string) string {
 	switch value {
 	case "pro5", "pro5x", "prolite":
 		return "pro5x"
+	case "pro50", "pro50x":
+		return "pro50x"
+	case "promax":
+		return "promax"
 	case "pro20", "pro20x", "pro", "chatgptpro":
 		return "pro20x"
 	}
@@ -37,12 +41,19 @@ func normalizeRefillPlan(value string) string {
 }
 
 func refillAccountPlan(a *Account, jobs []AccountRefillJob) string {
+	// Fendudu product IDs are exact catalog keys, not subscription tier aliases.
+	if value, _ := a.Extra["refill_plan"].(string); a.Extra["import_source"] == "fendudu_api" && validFenduduPlan(value) {
+		return value
+	}
 	if value, _ := a.Extra["refill_plan"].(string); normalizeRefillPlan(value) != "" {
 		return normalizeRefillPlan(value)
 	}
 	// Historical API imports have the original purchase in their durable jobs.
 	if jobID, _ := a.Extra["refill_job_id"].(string); jobID != "" {
 		for _, job := range jobs {
+			if job.ID == jobID && job.AccountID == a.ID && job.activeFendudu() && validFenduduPlan(job.Plan) {
+				return job.Plan
+			}
 			if job.ID == jobID && job.AccountID == a.ID && normalizeRefillPlan(job.Plan) != "" {
 				return normalizeRefillPlan(job.Plan)
 			}

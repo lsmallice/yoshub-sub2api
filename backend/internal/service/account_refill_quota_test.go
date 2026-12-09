@@ -79,7 +79,7 @@ func TestRefillPlanQuotaValidation(t *testing.T) {
 		}
 	}
 	c := refillTestConfig()
-	c.PlanQuotaThresholds = map[string]AccountRefillQuotaThreshold{"unknown": {}}
+	c.PlanQuotaThresholds = map[string]AccountRefillQuotaThreshold{"invalid/plan": {}}
 	require.Error(t, c.Validate())
 	c.PlanQuotaThresholds = map[string]AccountRefillQuotaThreshold{"pro5x": {MinRemaining5h: 0, MinRemaining7d: 100}, "pro20x": {MinRemaining5h: 10.5, MinRemaining7d: 15}}
 	require.NoError(t, c.Validate())

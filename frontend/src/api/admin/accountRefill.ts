@@ -1,7 +1,7 @@
 import { apiClient } from '../client'
 import type { AccountIPv6RotationConfig } from '@/types'
 
-export type RefillProvider = '1208' | 'muze' | '558669'
+export type RefillProvider = '1208' | 'muze' | '558669' | 'fendudu'
 export interface RefillCatalog {
   available: number
   reserved?: number
@@ -85,6 +85,7 @@ export interface RefillConfig {
   delivery: RefillDeliveryConfig
 }
 export interface RefillJob {
+  fendudu_version?: number
   provider?: 'muze' | 'fendudu' | '558669'
   entitlement_status?: string
   delivery_version?: number
@@ -124,7 +125,8 @@ export interface RefillJob {
   next_attempt_at: string
 }
 export interface ManualRefillRequest {
-  provider?: 'muze' | '558669'
+  fendudu_version?: number
+  provider?: 'muze' | '558669' | 'fendudu'
 	force?: boolean
 	group_id?: number
   request_id: string
@@ -154,7 +156,21 @@ export interface MuzeCatalog {
   products: MuzeProduct[] | null
   checked_at: string | null
 }
+export interface FenduduProduct {
+  product: string
+  label: string
+  available_now: number
+  blocked_reason: string
+  expired: boolean
+}
+export interface FenduduCatalog {
+  token_configured: boolean
+  connection_id: string
+  products: FenduduProduct[] | null
+  checked_at: string | null
+}
 export interface RefillView {
+  fendudu?: FenduduCatalog
   emergency_since?: string | null
   supplier_558669?: Supplier558669View
   muze_fallback_status?: { consecutive_failures: number; last_at: string | null; message: string }
@@ -209,6 +225,15 @@ export const accountRefillAPI = {
   },
   async setImportThreshold(percent: number) {
     return (await apiClient.put<{ percent: number }>('/admin/accounts/refill/import-threshold', { percent })).data.percent
+  },
+  async fenduduProducts(groupID: number) {
+    return (await apiClient.get<FenduduCatalog>('/admin/accounts/refill/fendudu/products', { params: { group_id: groupID }, timeout: 40000 })).data
+  },
+  async configureFendudu(groupID: number, api_token: string, connection_id: string, revision: number) {
+    return (await apiClient.put<RefillView>('/admin/accounts/refill/fendudu', { api_token, connection_id, revision }, { params: { group_id: groupID }, timeout: 70000 })).data
+  },
+  async reconcileFendudu(id: string, groupID: number, supplier_id: string) {
+    return (await apiClient.post<RefillView>(`/admin/accounts/refill/jobs/${encodeURIComponent(id)}/fendudu-reconcile`, { supplier_id }, { params: { group_id: groupID }, timeout: 40000 })).data
   },
   async muzeProducts(groupID: number) {
     return (await apiClient.get<MuzeCatalog>('/admin/accounts/refill/muze/products', { params: { group_id: groupID }, timeout: 40000 })).data

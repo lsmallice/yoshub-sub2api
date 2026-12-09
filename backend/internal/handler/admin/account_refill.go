@@ -417,3 +417,65 @@ func (h *AccountHandler) ReconcileMuzeRefill(c *gin.Context) {
 	}
 	h.GetAccountRefill(c)
 }
+
+func (h *AccountHandler) GetFenduduRefillCatalog(c *gin.Context) {
+	svc, ok := h.refillForRequest(c)
+	if !ok {
+		return
+	}
+	c.Header("Cache-Control", "no-store")
+	ctx, cancel := context.WithTimeout(c.Request.Context(), 35*time.Second)
+	defer cancel()
+	catalog, err := svc.FenduduCatalog(ctx)
+	if err != nil {
+		refillResponseError(c, err)
+		return
+	}
+	response.Success(c, catalog)
+}
+
+func (h *AccountHandler) ConfigureFenduduRefill(c *gin.Context) {
+	svc, ok := h.refillForRequest(c)
+	if !ok {
+		return
+	}
+	var req struct {
+		APIToken     string `json:"api_token"`
+		ConnectionID string `json:"connection_id"`
+		Revision     int64  `json:"revision"`
+	}
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 4096)
+	if c.ShouldBindJSON(&req) != nil {
+		response.BadRequest(c, "fendudu连接设置无效")
+		return
+	}
+	middleware.SetAuditAction(c, "admin.accounts.refill.fendudu.configure")
+	ctx, cancel := context.WithTimeout(c.Request.Context(), 60*time.Second)
+	defer cancel()
+	if err := svc.ConfigureFendudu(ctx, req.APIToken, req.ConnectionID, req.Revision); err != nil {
+		refillResponseError(c, err)
+		return
+	}
+	h.GetAccountRefill(c)
+}
+
+func (h *AccountHandler) ReconcileFenduduRefill(c *gin.Context) {
+	svc, ok := h.refillForRequest(c)
+	if !ok {
+		return
+	}
+	var req struct {
+		SupplierID string `json:"supplier_id"`
+	}
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 4096)
+	if c.ShouldBindJSON(&req) != nil {
+		response.BadRequest(c, "fendudu订单 ID 无效")
+		return
+	}
+	middleware.SetAuditAction(c, "admin.accounts.refill.fendudu.reconcile")
+	if err := svc.ReconcileFendudu(c.Request.Context(), c.Param("job_id"), req.SupplierID); err != nil {
+		refillResponseError(c, err)
+		return
+	}
+	h.GetAccountRefill(c)
+}

@@ -57,6 +57,7 @@ type AccountRefillService struct {
 	proxies        accountRefillProxies
 	provider       RefillProvider
 	provider558669 RefillProvider
+	fendudu        fenduduProvider
 	muze           muzeProvider
 	stop           chan struct{}
 	cancel         context.CancelFunc
@@ -139,6 +140,7 @@ type AccountRefillView struct {
 	MuzeFallbackStatus        AccountRefillMuzeFallbackStatus             `json:"muze_fallback_status"`
 	WorkdayCalendar           *AccountRefillCalendarView                  `json:"workday_calendar,omitempty"`
 	DailyScheduleStatuses     map[string]AccountRefillDailyScheduleStatus `json:"daily_schedule_statuses,omitempty"`
+	Fendudu                   FenduduRefillView                           `json:"fendudu"`
 	Muze                      MuzeRefillView                              `json:"muze"`
 	DailyScheduleStatus       AccountRefillDailyScheduleStatus            `json:"daily_schedule_status"`
 	Rules                     []AccountRefillRuleSummary                  `json:"rules"`
@@ -209,7 +211,7 @@ func (s *AccountRefillService) View(ctx context.Context) (*AccountRefillView, er
 	if state.Emergency != nil {
 		since = &state.Emergency.Since
 	}
-	return &AccountRefillView{EmergencySince: since, DailyScheduleStatuses: state.DailyScheduleStatuses, Muze: state.Muze.view(), DailyScheduleStatus: state.DailyScheduleStatus, WebhookConfigured: state.EncryptedWebhook != "", QQSecretConfigured: state.EncryptedQQSecret != "", NotificationStatus: state.NotificationStatus, Config: state.Config, Revision: state.Revision, TokenConfigured: state.EncryptedToken != "", Key: state.Key, Wallet: state.Wallet, LeaseSyncAt: state.LeaseSyncAt, LeaseSyncMessage: state.LeaseSyncMessage,
+	return &AccountRefillView{EmergencySince: since, DailyScheduleStatuses: state.DailyScheduleStatuses, Muze: state.Muze.view(), Fendudu: state.Fendudu.view(), DailyScheduleStatus: state.DailyScheduleStatus, WebhookConfigured: state.EncryptedWebhook != "", QQSecretConfigured: state.EncryptedQQSecret != "", NotificationStatus: state.NotificationStatus, Config: state.Config, Revision: state.Revision, TokenConfigured: state.EncryptedToken != "", Key: state.Key, Wallet: state.Wallet, LeaseSyncAt: state.LeaseSyncAt, LeaseSyncMessage: state.LeaseSyncMessage,
 		Catalog: state.Catalog, CatalogAt: state.CatalogAt, IdentityAt: state.IdentityAt, Jobs: refillJobsForDisplay(state.Jobs), Evaluation: state.Evaluation,
 		Daily: daily, NextCheckAt: state.NextCheckAt, NextIntervalAt: state.NextIntervalAt, Message: state.Message, ImportExpiryOffsetMinutes: state.Config.ImportExpiryGraceMinutes,
 		Rules: rules, RotationCursor: state.RotationCursor, NextPlan: nextRefillPurchasePlan(&state), NextProvider: refillPublicProvider(nextRefillPurchaseRoute(&state).provider), WorkdayCalendar: state.WorkdayCalendar.view(),
@@ -421,6 +423,9 @@ func (s *AccountRefillService) ConfigureWithNotificationSecrets(ctx context.Cont
 			state.Catalog = nil
 			state.CatalogAt = nil
 		}
+		if c.needsAutomaticProvider(refillProviderFendudu) && state.Fendudu.EncryptedToken == "" {
+			return errors.New("请先配置粉嘟嘟对接码")
+		}
 		if c.needsAutomaticProvider(refillProviderMuze) && state.Muze.EncryptedToken == "" {
 			return errors.New("请先配置 Muze API Key")
 		}
@@ -623,6 +628,14 @@ func (s *AccountRefillService) run(ctx context.Context, preview bool) error {
 				return err
 			}
 		}
+		if err := s.refreshFenduduProducts(ctx, &state, now, preview, persist); err != nil {
+			return err
+		}
+		if !preview && state.Fendudu.EncryptedToken != "" && !now.Before(state.Fendudu.RetryAt) {
+			if err := s.advanceFenduduJobs(ctx, &state, now, persist); err != nil {
+				return err
+			}
+		}
 		if err := s.refreshMuzeProducts(ctx, &state, now, preview, persist); err != nil {
 			return err
 		}
@@ -657,7 +670,7 @@ func (s *AccountRefillService) run(ctx context.Context, preview bool) error {
 		}
 		// Delivered manual orders still need lease updates when monitoring is off.
 		// Primary backoff must not postpone a Muze supplier timestamp.
-		if token != "" || state.Muze.EncryptedToken != "" {
+		if token != "" || state.Muze.EncryptedToken != "" || state.Fendudu.EncryptedToken != "" {
 			if s.syncSourceLeases(ctx, token, &state, now, preview) {
 				if err := persist(); err != nil {
 					return err
@@ -889,6 +902,7 @@ func (s *AccountRefillService) run(ctx context.Context, preview bool) error {
 		if !timeoutRetry {
 			claimRefillExpiryDemand(&state, &job, replacement)
 		}
+		stampFenduduJob(&job, &state)
 		state.Jobs = append([]AccountRefillJob{job}, state.Jobs...)
 		state.Jobs = trimAccountRefillJobs(state.Jobs, now)
 		state.addRefillBudget(job)
@@ -1073,14 +1087,14 @@ func (s *AccountRefillService) Retry(ctx context.Context, id string) error {
 			if j.ID != id {
 				continue
 			}
-			if j.Provider == retiredRefillProvider {
+			if j.legacyFendudu() {
 				return errors.New("旧号商订单仅供核对历史记录")
 			}
 			if !slices.Contains([]string{"blocked", "import_failed"}, j.Status) {
 				return errors.New("此任务无需人工重试")
 			}
-			if j.Provider == refillProviderMuze && j.SupplierID == "" && j.SubmissionStartedAt != nil {
-				return errors.New("muze下单结果未确认，请关联原订单，或确认未受理后释放；不能重复下单")
+			if (j.Provider == refillProviderMuze || j.Provider == refillProviderFendudu) && j.SupplierID == "" && j.SubmissionStartedAt != nil {
+				return errors.New("号商下单结果未确认，请关联原订单，或确认未受理后释放；不能重复下单")
 			}
 			j.Status = "submitting"
 			if j.SupplierID != "" {
@@ -1251,7 +1265,7 @@ func (s *AccountRefillService) DismissRejected(ctx context.Context, id string) e
 			if j.ID != id {
 				continue
 			}
-			if j.Status == "blocked" && j.Provider == retiredRefillProvider {
+			if j.Status == "blocked" && j.legacyFendudu() {
 				now := time.Now()
 				j.Status = "dismissed"
 				j.FinishedAt = &now
