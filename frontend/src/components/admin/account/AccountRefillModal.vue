@@ -68,16 +68,22 @@
               <p class="text-xs leading-relaxed text-gray-500 dark:text-gray-400">{{ t('accountRefill.timeoutRetryHint') }}</p>
             </div>
             <div v-if="form.muze_fallback" class="space-y-3 rounded-lg border border-gray-200 p-4 dark:border-dark-700" data-testid="refill-muze-fallback">
-              <label class="block sm:max-w-sm"><span class="input-label">{{ t('accountRefill.primarySupplier') }}</span>
+              <div class="grid gap-3 sm:grid-cols-2">
+              <label class="block"><span class="input-label">{{ t('accountRefill.primarySupplier') }}</span>
                 <select v-model="form.primary_provider" class="input" data-testid="refill-primary-provider">
                   <option value="1208">1208</option><option value="muze">Muze</option><option value="fendudu">{{ t('accountRefill.fenduduName') }}</option><option value="558669">558669</option>
                 </select>
               </label>
-              <label class="block sm:max-w-sm"><span class="input-label">{{ t('accountRefill.backupSupplier') }}</span>
+              <label v-if="!form.rotation_enabled" class="block"><span class="input-label">{{ t('accountRefill.primaryPlan') }}</span><select v-model="form.plan" class="input" data-testid="refill-plan"><option v-for="plan in plansForProvider(form.primary_provider, form.plan)" :key="plan" :value="plan">{{ planLabel(plan, form.primary_provider) }}</option></select></label>
+              </div>
+              <div class="grid gap-3 sm:grid-cols-2">
+              <label class="block"><span class="input-label">{{ t('accountRefill.backupSupplier') }}</span>
                 <select v-model="form.muze_fallback.provider" class="input" data-testid="refill-backup-provider">
                   <option value="">{{ t('accountRefill.legacyBackup') }}</option><option value="1208">1208</option><option value="muze">Muze</option><option value="fendudu">{{ t('accountRefill.fenduduName') }}</option><option value="558669">558669</option>
                 </select>
               </label>
+              <label class="block"><span class="input-label">{{ t('accountRefill.backupPlan') }}</span><select v-model="form.muze_fallback.plan" class="input" data-testid="refill-backup-plan"><option v-for="plan in backupPlans" :key="plan" :value="plan">{{ planLabel(plan, backupProvider(automaticProvider)) }}</option></select></label>
+              </div>
               <label class="flex items-center gap-2 text-sm font-medium"><input v-model="form.muze_fallback.enabled" type="checkbox" data-testid="refill-muze-fallback-enabled" />{{ form.rotation_enabled ? t('accountRefill.rotationFallback') : t('accountRefill.fallbackEnabled', { provider: backupName }) }}</label>
               <div class="grid gap-3 sm:grid-cols-2">
                 <label class="block"><span class="input-label">{{ t('accountRefill.fallbackFailures') }}</span><input v-model.number="form.muze_fallback.failure_threshold" type="number" min="1" max="100" step="1" required class="input" data-testid="refill-muze-fallback-failures" /></label>
@@ -113,7 +119,6 @@
             </div>
             <div class="grid gap-4 sm:grid-cols-2">
               <label><span class="input-label">{{ t('accountRefill.mode') }}</span><select v-model="form.mode" class="input"><option v-for="mode in ['capacity', 'fixed', 'interval']" :key="mode" :value="mode">{{ t(`accountRefill.${mode}`) }}</option></select></label>
-              <label v-if="!form.rotation_enabled"><span class="input-label">{{ t('accountRefill.plan') }}</span><select v-model="form.plan" class="input" data-testid="refill-plan"><option v-for="plan in plansForProvider(form.primary_provider, form.plan)" :key="plan" :value="plan">{{ planLabel(plan, form.primary_provider) }}</option></select></label>
             </div>
             <label class="flex items-center gap-2 text-sm"><input v-model="form.rotation_enabled" type="checkbox" data-testid="refill-rotation-enabled" @change="initializeRotation" />{{ t('accountRefill.rotationEnabled') }}</label>
             <div v-if="form.rotation_enabled" class="space-y-3 rounded-lg border border-gray-200 p-4 dark:border-dark-700">
@@ -639,6 +644,15 @@ const plansForProvider = (provider?: string, selected?: string) => provider === 
 const validStoredFenduduPlan = (plan: string) => /^[a-zA-Z0-9_-]{1,128}$/.test(plan) && !['__proto__', 'constructor', 'prototype'].includes(plan) && !/rvak_/i.test(plan)
 const validStoredMuzePlan = (plan: string) => /^[a-zA-Z0-9_-]{1,128}$/.test(plan) && !['__proto__', 'constructor', 'prototype'].includes(plan) && !/^tk_/i.test(plan)
 const validProviderPlan = (provider: string | undefined, plan: string) => provider === 'muze' ? validStoredMuzePlan(plan) : provider === 'fendudu' ? validStoredFenduduPlan(plan) : basePlans.includes(plan)
+const backupProviders = computed(() => {
+  const c = form.value
+  return [...new Set([c?.primary_provider, ...(c?.rotation_enabled ? c.rotation.map(step => step.provider || c.primary_provider) : [])].map(backupProvider))]
+})
+const backupPlans = computed(() => {
+  const selected = form.value?.muze_fallback?.plan
+  const plans = plansForProvider(backupProvider(automaticProvider.value), selected).filter(plan => backupProviders.value.every(provider => validProviderPlan(provider, plan)))
+  return [...new Set([...plans, ...(selected ? [selected] : [])])]
+})
 function configuredConcurrency(config: RefillConfig, product: string, muze = muzeProducts.value.some(p => p.product === product)) {
   const tier = muze ? muzeProducts.value.find(p => p.product === product)?.plan || product.replace(/^(pro[1-9][0-9]*x)v[1-9][0-9]*$/, '$1') : product
   return config.plan_import_concurrency?.[product] ?? config.plan_import_concurrency?.[tier] ?? config.import_concurrency
@@ -647,7 +661,7 @@ const refillPlans = computed(() => {
   const c = form.value
   const primaryPlans = ['fendudu', 'muze'].includes(c?.primary_provider || '') && c ? [c.plan, ...(c.daily_schedules || []).map(row => row.plan)] : []
   const rotationPlans = (c?.rotation || []).filter(step => ['fendudu', 'muze'].includes(step.provider || c?.primary_provider || '')).map(step => step.plan)
-  return [...new Set([...basePlans, ...muzeProducts.value.map(p => p.product), ...fenduduProducts.value.map(p => p.product), ...primaryPlans, ...rotationPlans,
+  return [...new Set([...basePlans, ...muzeProducts.value.map(p => p.product), ...fenduduProducts.value.map(p => p.product), ...primaryPlans, ...rotationPlans, c?.muze_fallback?.plan || '',
     ...Object.keys(c?.plan_import_concurrency || {}), ...Object.keys(c?.plan_quota_thresholds || {})])].filter(Boolean)
 })
 const legacyFendudu = (job: RefillJob) => job.provider === 'fendudu' && job.fendudu_version !== 2
@@ -663,7 +677,7 @@ const automaticProvider = computed(() => form.value?.rotation_enabled
   ? (dirty.value ? form.value.rotation[0]?.provider : view.value?.next_provider) || form.value?.primary_provider
   : form.value?.primary_provider)
 const automaticMuzeProduct = computed(() => preferredMuzeProduct(automaticPlan.value))
-const backupMuzeProduct = computed(() => preferredMuzeProduct('pro20x'))
+const backupMuzeProduct = computed(() => preferredMuzeProduct(form.value?.muze_fallback?.plan || 'pro20x'))
 const muzePurchaseBlocked = computed(() => (isFendudu.value && (fenduduDirty.value || fenduduCatalogBusy.value || !canBuyFendudu(fenduduProduct.value))) || (isMuze.value && (muzeDirty.value || catalogBusy.value || !canBuyMuze(muzeProduct.value))) || (is558669.value && (!!supplier558669Token.value || catalog558669Busy.value || !manualQuote.value?.enabled)))
 const quote = computed(() => (automaticProvider.value === '558669' ? view.value?.supplier_558669?.catalog : view.value?.catalog)?.items.find(q => q.service === 'refill' && q.plan === automaticPlan.value && q.enabled))
 const manualQuote = computed(() => (is558669.value ? view.value?.supplier_558669?.catalog : view.value?.catalog)?.items.find(q => q.service === 'refill' && q.plan === manualPlan.value && (is558669.value || q.enabled)))
@@ -760,6 +774,7 @@ function accept(data: RefillView, reset: boolean) {
   data.config.primary_provider ||= '1208'
   data.config.muze_fallback ??= { enabled: false, failure_threshold: 3, timeout_minutes: 5 }
   data.config.muze_fallback.provider ??= ''
+  data.config.muze_fallback.plan ||= 'pro20x'
   data.config.supplier_558669 ??= { max_unit_price: 60, daily_max_points: 3000 }
   data.config.daily_schedules ??= data.config.daily_schedule ? [{ id: 'legacy', plan: '', ...data.config.daily_schedule }] : []
   for (const daily of data.config.daily_schedules) daily.day_mode ??= ''
@@ -885,6 +900,9 @@ async function save() {
     return saveError(t('accountRefill.muzeAlertInvalid'), 'notifications')
   }
   const fallback = form.value.muze_fallback
+  if (fallback && !backupProviders.value.every(provider => validProviderPlan(provider, fallback.plan || 'pro20x'))) {
+    return saveError(t('accountRefill.backupPlanInvalid'), 'rules')
+  }
   if (fallback && (!Number.isInteger(fallback.failure_threshold) || fallback.failure_threshold < 1 || fallback.failure_threshold > 100 || !Number.isInteger(fallback.timeout_minutes) || fallback.timeout_minutes < 1 || fallback.timeout_minutes > 1440)) {
     return saveError(t('accountRefill.fallbackInvalid'), 'rules')
   }

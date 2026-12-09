@@ -5,7 +5,7 @@ import (
 	"strings"
 )
 
-const refillReplacementCreatedMessage = "号商确认补号失败，预算预占已释放；已创建同套餐替补任务"
+const refillReplacementCreatedMessage = "号商确认补号失败，预算预占已释放；已创建替补任务"
 
 func refillSupplierTaskID(job AccountRefillJob) string {
 	if job.SupplierID != "" {
@@ -39,7 +39,8 @@ func refillJobsForDisplay(jobs []AccountRefillJob) []AccountRefillJob {
 				"号商已确认原任务 "+job.ReplacesJobID+" 失败",
 				"号商已确认原任务 "+reference(job.ReplacesJobID)+" 失败", 1)
 		}
-		if job.ReplacementJobID != "" && strings.HasPrefix(job.Error, refillReplacementCreatedMessage) {
+		if job.ReplacementJobID != "" && (strings.HasPrefix(job.Error, refillReplacementCreatedMessage) ||
+			strings.HasPrefix(job.Error, "号商确认补号失败，预算预占已释放；已创建同套餐替补任务")) {
 			job.Error = refillReplacementCreatedMessage + " " + reference(job.ReplacementJobID)
 		}
 	}

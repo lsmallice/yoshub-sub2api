@@ -258,7 +258,7 @@ func (s *AccountRefillService) automaticQuote(ctx context.Context, state *accoun
 			return nil, "", false, errors.New("等待在途备用订单完成")
 		}
 	}
-	q, connection, err = s.routedQuote(ctx, state, state.Config.backupProvider(primary), "pro20x", persist)
+	q, connection, err = s.routedQuote(ctx, state, state.Config.backupProvider(primary), state.Config.backupPlan(), persist)
 	return q, connection, true, err
 }
 func (j AccountRefillJob) isBackup() bool { return j.FallbackForJobID != "" || j.SupplyFallback }
@@ -271,6 +271,33 @@ func (c AccountRefillConfig) backupProvider(primary string) string {
 		return c.MuzeFallback.Provider
 	}
 	return otherRefillProvider(primary)
+}
+
+func (c AccountRefillConfig) backupPlan() string {
+	if c.MuzeFallback != nil && c.MuzeFallback.Plan != "" {
+		return c.MuzeFallback.Plan
+	}
+	return "pro20x"
+}
+
+func validateRefillFallbackPlans(c AccountRefillConfig) error {
+	if c.MuzeFallback == nil {
+		return nil
+	}
+	providers := []string{c.automaticProvider()}
+	if c.RotationEnabled {
+		cursor := 0
+		for _, step := range c.Rotation {
+			providers = append(providers, refillNextRoute(c, cursor).provider)
+			cursor += step.Count
+		}
+	}
+	for _, primary := range providers {
+		if !validRefillProviderPlan(c.backupProvider(primary), c.backupPlan()) {
+			return errors.New("备用套餐不适用于所选号商，请选择对应套餐；混合轮转可指定固定备用号商")
+		}
+	}
+	return nil
 }
 
 func validateRefillFallbackConnections(c AccountRefillConfig, state *accountRefillState) error {

@@ -95,7 +95,7 @@ func TestRefillTimeoutMixedRotationContinuesAcrossRestart(t *testing.T) {
 	}
 }
 
-func TestRefillTimeoutWithoutRotationRetainsOriginalPlan(t *testing.T) {
+func TestRefillTimeoutWithoutRotationUsesCurrentPlan(t *testing.T) {
 	s, store, p, _ := failureRefillHarness(t)
 	seedStalledRefill(t, store, "review", time.Now().Add(-20*time.Minute))
 	store.mutate(t, func(v *accountRefillState) {
@@ -104,7 +104,7 @@ func TestRefillTimeoutWithoutRotationRetainsOriginalPlan(t *testing.T) {
 	})
 	require.NoError(t, s.run(context.Background(), false))
 	require.Len(t, p.orders, 1)
-	require.Equal(t, "pro20x", p.orders[0].Plan)
+	require.Equal(t, "pro5x", p.orders[0].Plan)
 	require.Empty(t, p.orders[0].Provider)
 	v, err := decodeAccountRefillState(store.raw)
 	require.NoError(t, err)

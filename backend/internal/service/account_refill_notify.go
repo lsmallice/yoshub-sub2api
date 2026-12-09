@@ -286,12 +286,12 @@ func (s *AccountRefillService) notifyRefillFailed(ctx context.Context, state *ac
 	if j.ManualRequestID != "" || j.Reason == "手动补号" {
 		mode, next = "手动补号", "手动订单不自动重下，请核对后按需手动补号。"
 	} else if j.ReplacementPending {
-		next = fmt.Sprintf("仍有缺口时立即按原套餐 %s 自动重补 1 个，跳过普通下单冷却；不推进轮转、不叠加补号；继续受开关、时段、在途、上限、预算及号商限流约束。", j.Plan)
+		next = "仍有缺口时立即按轮转下一步或当前方案补 1 个，跳过普通下单冷却；新订单正常推进轮转、不叠加补号；继续受开关、时段、在途、上限、预算及号商限流约束。"
 		if !refillImmediateFailureRetryEnabled(state.Config) {
-			next = fmt.Sprintf("立即重补已关闭；仍有缺口时按原套餐 %s 自动重补 1 个，遵守普通检测间隔和下单冷却；不推进轮转、不叠加补号；继续受开关、时段、在途、上限、预算及号商限流约束。", j.Plan)
+			next = "立即重补已关闭；仍有缺口时按轮转下一步或当前方案补 1 个，遵守普通检测间隔和下单冷却；新订单正常推进轮转、不叠加补号；继续受开关、时段、在途、上限、预算及号商限流约束。"
 		}
 		if !state.Config.Enabled || !state.Config.MonitorEnabled || !state.Config.PushEnabled {
-			next = "当前自动购买、监测或推送已暂停；恢复后重新检查缺口再决定是否重补原套餐。"
+			next = "当前自动购买、监测或推送已暂停；恢复后重新检查缺口再决定是否按当前方案补号。"
 		}
 	}
 	content := fmt.Sprintf("Sub2API 补号失败\n方式：%s\n套餐：%s\n结果：号商已确认失败，本地预算预占已释放\n积分：%g\n投递分组 ID：%v\n号商任务：%s\n后续：%s\n北京时间：%s", mode, j.Plan, j.Price, j.DeliveryGroupIDs, refillSupplierTaskID(*j), next, formatNotificationTime(now))

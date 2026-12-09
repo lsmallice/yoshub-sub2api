@@ -473,6 +473,14 @@ func (s *AccountRefillService) ConfigureWithNotificationSecrets(ctx context.Cont
 		}
 		if c.MuzeFallback == nil {
 			c.MuzeFallback = state.Config.MuzeFallback
+		} else if c.MuzeFallback.Plan == "" && state.Config.MuzeFallback != nil && c.MuzeFallback.Provider == state.Config.MuzeFallback.Provider {
+			// Older clients omit the new field when saving unrelated settings.
+			fallback := *c.MuzeFallback
+			fallback.Plan = state.Config.MuzeFallback.Plan
+			c.MuzeFallback = &fallback
+		}
+		if err := validateRefillFallbackPlans(c); err != nil {
+			return err
 		}
 		if c.Supplier558669 == nil {
 			c.Supplier558669 = state.Config.Supplier558669
@@ -481,7 +489,7 @@ func (s *AccountRefillService) ConfigureWithNotificationSecrets(ctx context.Cont
 			return err
 		}
 		roleChanged := c.automaticProvider() != state.Config.automaticProvider()
-		backupChanged := c.backupProvider(c.automaticProvider()) != state.Config.backupProvider(state.Config.automaticProvider())
+		backupChanged := c.backupProvider(c.automaticProvider()) != state.Config.backupProvider(state.Config.automaticProvider()) || c.backupPlan() != state.Config.backupPlan()
 		if roleChanged || backupChanged || !c.MuzeFallback.enabled() || !slices.Equal(c.Rotation, state.Config.Rotation) || c.RotationEnabled != state.Config.RotationEnabled {
 			state.MuzeFallback.Shortage = nil
 		}
@@ -885,7 +893,7 @@ func (s *AccountRefillService) run(ctx context.Context, preview bool) error {
 		}
 		if supplyFallback {
 			job.Reason = refillProviderName(orderProvider) + "自动备用补号"
-			job.ReasonDetail = refillProviderName(primary) + " 已确认暂时无法供应套餐，按分组规则从备用号商补入 Pro20x"
+			job.ReasonDetail = refillProviderName(primary) + " 已确认暂时无法供应套餐，按分组规则从备用号商补入 " + state.Config.backupPlan()
 			state.MuzeFallback.Shortage.BackupJobID = job.ID
 			if timeoutRetry {
 				for i := range state.Jobs {
@@ -915,9 +923,7 @@ func (s *AccountRefillService) run(ctx context.Context, preview bool) error {
 			}
 		}
 		state.LastSubmitAt = now
-		if replacement < 0 {
-			advanceRefillRotation(&state)
-		}
+		advanceRefillRotation(&state)
 		if state.Config.Mode == "interval" && !timeoutRetry {
 			state.IntervalRemaining = refillMax(0, state.IntervalRemaining-1)
 		}

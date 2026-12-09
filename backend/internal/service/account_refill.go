@@ -127,6 +127,9 @@ func (c AccountRefillConfig) Validate() error {
 	if err := c.MuzeFallback.validate(); err != nil {
 		return err
 	}
+	if err := validateRefillFallbackPlans(c); err != nil {
+		return err
+	}
 	if err := c.validate558669(); err != nil {
 		return err
 	}

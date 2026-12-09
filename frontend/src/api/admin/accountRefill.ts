@@ -42,7 +42,7 @@ export interface RefillConfig {
   emergency_concurrency?: { enabled: boolean; limit: number }
   primary_provider?: RefillProvider
   supplier_558669?: { max_unit_price: number; daily_max_points: number } | null
-  muze_fallback?: { provider?: '' | RefillProvider; enabled: boolean; failure_threshold: number; timeout_minutes: number } | null
+  muze_fallback?: { provider?: '' | RefillProvider; plan?: string; enabled: boolean; failure_threshold: number; timeout_minutes: number } | null
   daily_schedule?: { enabled: boolean; time: string; quantity: number; plan?: string; day_mode?: '' | 'china_workday' }
   daily_schedules?: { id: string; enabled: boolean; time: string; quantity: number; plan: string; day_mode?: '' | 'china_workday' }[] | null
 	rotation_enabled: boolean

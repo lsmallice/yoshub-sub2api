@@ -45,9 +45,8 @@ func refillPlannedPurchasePlans(state *accountRefillState) []refillRoute {
 		}
 		if replacement := nextRefillFailureReplacement(&projection); replacement >= 0 {
 			projection.Jobs[replacement].ReplacementPending = false
-		} else {
-			advanceRefillRotation(&projection)
 		}
+		advanceRefillRotation(&projection)
 	}
 	return plans
 }

@@ -72,8 +72,8 @@ func TestRefillCapacityUsesUpcomingPlansAndSavedReservations(t *testing.T) {
 	require.Equal(t, 1, state.RotationCursor)
 	state.Jobs = []AccountRefillJob{{ID: "failed", Plan: "pro20x", Status: "failed", SupplierStatus: "failed", SupplierID: "supplier", BudgetReleased: true, ReplacementPending: true, GroupID: c.GroupID, Mode: c.Mode}}
 	plans = refillPlannedPurchasePlans(&state)
-	require.Equal(t, []refillRoute{{"", "pro20x"}, {"", "pro5x"}, {"", "pro5x"}}, plans[:3])
-	require.Equal(t, 2, refillCapacityGap(c, 102, 100, plans...))
+	require.Equal(t, []refillRoute{{"", "pro5x"}, {"", "pro5x"}, {"", "pro20x"}}, plans[:3])
+	require.Equal(t, 3, refillCapacityGap(c, 102, 100, plans...))
 	require.True(t, state.Jobs[0].ReplacementPending)
 	jobs := []AccountRefillJob{{Plan: "pro5x", Status: "queued", Concurrency: 35}}
 	c.PlanImportConcurrency["pro5x"] = 99

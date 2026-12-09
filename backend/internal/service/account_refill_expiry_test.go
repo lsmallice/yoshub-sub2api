@@ -41,7 +41,7 @@ func finishExpiryRefill(t *testing.T, s *AccountRefillService, store *refillTest
 	}
 }
 
-func TestRefillExpiryFailureRetainsFiveXForReserveShortage(t *testing.T) {
+func TestRefillExpiryFailureAdvancesRotationForReserveShortage(t *testing.T) {
 	s, store, p, accounts := expiryRefillHarness(t)
 	store.mutate(t, func(state *accountRefillState) { state.Config.MinReady = 2 })
 	ctx := context.Background()
@@ -58,7 +58,7 @@ func TestRefillExpiryFailureRetainsFiveXForReserveShortage(t *testing.T) {
 	require.NoError(t, s.run(ctx, false))
 	require.Len(t, p.orders, 2, "confirmed failure retries the same lease while the reserve shortage remains")
 	replacement := p.orders[1]
-	require.Equal(t, "pro5x", replacement.Plan)
+	require.Equal(t, "pro20x", replacement.Plan)
 	require.Equal(t, first.ID, replacement.ReplacesJobID)
 	require.Equal(t, first.ExpiryTarget, replacement.ExpiryTarget)
 	finishExpiryRefill(t, s, store, p, replacement.ID)
@@ -66,7 +66,7 @@ func TestRefillExpiryFailureRetainsFiveXForReserveShortage(t *testing.T) {
 	state, err := decodeAccountRefillState(store.raw)
 	require.NoError(t, err)
 	require.True(t, state.ExpiryDemands[0].Completed)
-	require.Equal(t, 1, state.RotationCursor)
+	require.Zero(t, state.RotationCursor)
 	// Reload durable state after the completed job has left the ordinary history.
 	store.mutate(t, func(state *accountRefillState) { state.Jobs = nil })
 	s = &AccountRefillService{store: store, provider: p, encryptor: s.encryptor, accounts: accounts, admin: accounts, groups: s.groups, loads: s.loads}
@@ -80,7 +80,7 @@ func TestRefillExpiryFailureRetainsFiveXForReserveShortage(t *testing.T) {
 	refillDue(t, store)
 	require.NoError(t, s.run(ctx, false))
 	require.Len(t, p.orders, 3)
-	require.Equal(t, "pro20x", p.orders[2].Plan)
+	require.Equal(t, "pro5x", p.orders[2].Plan)
 	require.Equal(t, int64(2), p.orders[2].ExpiryTarget.AccountID)
 }
 
@@ -311,7 +311,7 @@ func TestRefillExpiryLegacyFailureRetainsItsLeaseWhenEarlierExitAppears(t *testi
 	refillDue(t, store)
 	require.NoError(t, s.run(context.Background(), false))
 	require.Len(t, p.orders, 1)
-	require.Equal(t, "pro5x", p.orders[0].Plan)
+	require.Equal(t, "pro20x", p.orders[0].Plan)
 	require.Equal(t, "legacy-five", p.orders[0].ReplacesJobID)
 	require.Equal(t, int64(1), p.orders[0].ExpiryTarget.AccountID, "retry must keep the adopted lease instead of taking the new earlier exit")
 }

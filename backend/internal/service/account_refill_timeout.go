@@ -78,8 +78,7 @@ func refillTimeoutCandidate(state *accountRefillState, jobs []AccountRefillJob, 
 	if candidate == nil || now.Before(deadline) {
 		return nil
 	}
-	if !slices.Contains([]string{"pro5x", "pro20x"}, candidate.Plan) &&
-		!(candidate.Provider == refillProviderMuze && validMuzeProductID(candidate.muzeSKU())) {
+	if !validRefillProviderPlan(candidate.Provider, candidate.Plan) {
 		return nil
 	}
 	return candidate
@@ -90,13 +89,7 @@ func applyRefillTimeoutRetry(state *accountRefillState, jobs []AccountRefillJob,
 		return
 	}
 	if job := refillTimeoutCandidate(state, jobs, now); job != nil {
-		route := refillRoute{job.Provider, job.Plan}
-		if job.Provider == refillProviderMuze && job.MuzeProductID != "" {
-			route.plan = job.MuzeProductID
-		}
-		if state.Config.RotationEnabled {
-			route = refillNextRoute(state.Config, state.RotationCursor)
-		}
+		route := refillNextRoute(state.Config, state.RotationCursor)
 		state.Evaluation.Needed = 1
 		state.Evaluation.Reason = refillTimeoutRetryReason
 		state.Evaluation.TimeoutRetryJobID = job.ID
@@ -122,7 +115,7 @@ func refillTimeoutCheckDue(state *accountRefillState, now time.Time) bool {
 }
 
 func refillTimeoutReasonDetail(state *accountRefillState) string {
-	purchase := "按原号商和套餐重新购买 1 个账号"
+	purchase := fmt.Sprintf("按当前方案从 %s 购买 1 个 %s 账号", refillProviderName(state.Evaluation.TimeoutRetryProvider), state.Evaluation.TimeoutRetryPlan)
 	if state.Config.RotationEnabled {
 		purchase = fmt.Sprintf("按轮转下一步从 %s 购买 1 个 %s 账号，并推进轮次",
 			refillProviderName(state.Evaluation.TimeoutRetryProvider), state.Evaluation.TimeoutRetryPlan)

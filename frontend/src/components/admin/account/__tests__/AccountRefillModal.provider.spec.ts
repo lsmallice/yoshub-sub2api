@@ -60,6 +60,44 @@ describe('Manual refill supplier isolation', () => {
   })
   afterEach(() => { vi.restoreAllMocks(); vi.useRealTimers() })
 
+  it('saves an independent dynamic backup plan and preserves it through catalog refresh', async () => {
+    const catalog = response().muze
+    catalog.products.push({ product: 'pro50xv2', label: 'Pro 50x V2', plan: 'pro50x', mode: 'studio', remaining: 2, stock: 3, available_now: 2, closed: false, expired: false, blocked_reason: '' })
+    muzeProducts.mockResolvedValue(catalog)
+    const w = await open('muze')
+    await w.findAll('nav button').find(b => b.text() === zh.rules)!.trigger('click'); await flushPromises()
+    await w.get('[data-testid="refill-primary-provider"]').setValue('fendudu')
+    await w.get('[data-testid="refill-plan"]').setValue('promax')
+    await w.get('[data-testid="refill-backup-provider"]').setValue('muze')
+    await w.get('[data-testid="refill-backup-plan"]').setValue('pro50xv2')
+    await w.get('[data-testid="refill-muze-fallback-enabled"]').setValue(true)
+    expect(w.get('[data-testid="refill-backup-product"]').text()).toContain('Pro 50x V2')
+    muzeProducts.mockResolvedValue({ ...catalog, products: [] })
+    await w.get('[data-testid="muze-rules-refresh"]').trigger('click'); await flushPromises()
+    expect(w.get<HTMLSelectElement>('[data-testid="refill-backup-plan"]').element.value).toBe('pro50xv2')
+    expect(w.get('[data-testid="refill-backup-plan"]').text()).toContain(zh.muzeUnlisted)
+    expect(w.find('[data-testid="refill-concurrency-pro50xv2"]').exists()).toBe(true)
+    await w.get('form').trigger('submit'); await flushPromises()
+    expect(save.mock.calls[0]![0]).toMatchObject({ primary_provider: 'fendudu', plan: 'promax', muze_fallback: { provider: 'muze', plan: 'pro50xv2', enabled: true } })
+    expect(manual).not.toHaveBeenCalled()
+    w.unmount()
+  })
+
+  it('rejects a backup plan that cannot be purchased from the selected supplier', async () => {
+    const w = await open('fendudu')
+    await w.findAll('nav button').find(b => b.text() === zh.rules)!.trigger('click'); await flushPromises()
+    await w.get('[data-testid="refill-backup-provider"]').setValue('fendudu')
+    await w.get('[data-testid="refill-backup-plan"]').setValue('promax')
+    await w.get('[data-testid="refill-backup-provider"]').setValue('1208')
+    await w.get('form').trigger('submit'); await flushPromises()
+    expect(save).not.toHaveBeenCalled()
+    expect(w.text()).toContain(zh.backupPlanInvalid)
+    await w.get('[data-testid="refill-backup-plan"]').setValue('pro5x')
+    await w.get('form').trigger('submit'); await flushPromises()
+    expect(save.mock.calls[0]![0].muze_fallback).toMatchObject({ provider: '1208', plan: 'pro5x' })
+    w.unmount()
+  })
+
   it('refreshes Muze products into all settings and preserves edits and delisted product choices', async () => {
     const catalog = response().muze
     catalog.products.push({ product: 'pro100xv2', label: 'Pro 100x V2', plan: 'pro100x', mode: 'studio', remaining: 2, stock: 3, available_now: 2, closed: false, expired: false, blocked_reason: '' })

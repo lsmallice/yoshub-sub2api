@@ -12,6 +12,7 @@ import (
 
 type AccountRefillMuzeFallbackConfig struct {
 	Provider         string `json:"provider,omitempty"`
+	Plan             string `json:"plan,omitempty"`
 	Enabled          bool   `json:"enabled"`
 	FailureThreshold int    `json:"failure_threshold"`
 	TimeoutMinutes   int    `json:"timeout_minutes"`
@@ -144,7 +145,9 @@ func (s *AccountRefillService) muzeFallbackDemand(ctx context.Context, state *ac
 
 func (s *AccountRefillService) runMuzeFallback(ctx context.Context, state *accountRefillState, now time.Time, persist func() error) (bool, error) {
 	c := state.Config
-	if !c.MuzeFallback.enabled() || !c.Enabled || !c.MonitorEnabled || !c.PushEnabled {
+	// Accepted rotation orders always yield to the next step after failure or
+	// timeout. Only pre-order supply shortages may use the configured backup.
+	if c.RotationEnabled || !c.MuzeFallback.enabled() || !c.Enabled || !c.MonitorEnabled || !c.PushEnabled {
 		return false, nil
 	}
 	if err := c.Validate(); err != nil {
@@ -209,7 +212,7 @@ func (s *AccountRefillService) runMuzeFallback(ctx context.Context, state *accou
 	if state.Usage[now.In(refillTimezone).Format("2006-01-02")].Count >= c.DailyMaxCount {
 		return blocked("备用补号已达到本日数量上限")
 	}
-	quote, connectionID, err := s.routedQuote(ctx, state, provider, "pro20x", persist)
+	quote, connectionID, err := s.routedQuote(ctx, state, provider, c.backupPlan(), persist)
 	if err != nil {
 		if emergencyErr := s.checkRefillStock(ctx, state, err); emergencyErr != nil {
 			return false, emergencyErr
@@ -235,8 +238,8 @@ func (s *AccountRefillService) runMuzeFallback(ctx context.Context, state *accou
 	grace := c.ImportExpiryGraceMinutes
 	job := AccountRefillJob{ID: uuid.NewString(), Provider: provider, Price: quote.Price, PriceVersion: quote.PriceVersion, FallbackForJobID: sourceJob.ID,
 		MuzeConnectionID: connectionID, MuzeProductID: quote.muzeProductID, MuzeStudio: quote.muzeStudio, ConfigRevision: state.Revision,
-		Status: "submitting", Plan: "pro20x", Mode: c.Mode, RotationGeneration: state.RotationGeneration,
-		Reason: refillProviderName(provider) + "自动备用补号", ReasonDetail: fmt.Sprintf("%s。%s 原任务 %s 继续核对，%s 补入 1 个 Pro20x。", reason, refillProviderName(sourceJob.Provider), refillSupplierTaskID(sourceJob), refillProviderName(provider)),
+		Status: "submitting", Plan: quote.Plan, Mode: c.Mode, RotationGeneration: state.RotationGeneration,
+		Reason: refillProviderName(provider) + "自动备用补号", ReasonDetail: fmt.Sprintf("%s。%s 原任务 %s 继续核对，%s 补入 1 个 %s。", reason, refillProviderName(sourceJob.Provider), refillSupplierTaskID(sourceJob), refillProviderName(provider), c.backupPlan()),
 		GroupID: c.GroupID, Concurrency: c.importConcurrencyForQuote(*quote), DeliveryGroupIDs: slices.Clone(c.DeliveryGroupIDs),
 		DeliveryConfig: c.Delivery, ExpiryGraceMinutes: &grace, CreatedAt: now, UpdatedAt: now, NextAttemptAt: now}
 	for i := range state.Jobs {
@@ -263,7 +266,7 @@ func (s *AccountRefillService) runMuzeFallback(ctx context.Context, state *accou
 	state.MuzeFallback.Shortage = nil
 	state.MuzeFallback.LastAt = &now
 	state.MuzeFallback.NextAttemptAt = time.Time{}
-	state.MuzeFallback.Message = reason + "，已创建 " + refillProviderName(provider) + " Pro20x 备用订单"
+	state.MuzeFallback.Message = reason + "，已创建 " + refillProviderName(provider) + " " + c.backupPlan() + " 备用订单"
 	state.Message = state.MuzeFallback.Message
 	if err := persist(); err != nil {
 		return true, err
