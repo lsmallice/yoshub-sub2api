@@ -114,7 +114,7 @@ func newHTTPMuzeProvider() *httpMuzeProvider {
 }
 
 // The supplier shares prepaid quota across versions of the same local tier.
-var muzeTierPattern = regexp.MustCompile(`^(pro5x|pro20x)(?:v[1-9][0-9]*)?$`)
+var muzeTierPattern = regexp.MustCompile(`^(pro5x|pro20x|pro50x)(?:v[1-9][0-9]*)?$`)
 
 func muzeTier(product string) string {
 	if matches := muzeTierPattern.FindStringSubmatch(product); matches != nil {
