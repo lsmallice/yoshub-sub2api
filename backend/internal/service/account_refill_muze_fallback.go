@@ -67,7 +67,7 @@ func confirmedRefillFailure(j AccountRefillJob) bool {
 		return false
 	}
 	if j.Provider == refillProviderFendudu {
-		return j.activeFendudu() && (j.SupplierStatus == "rejected" || j.SupplierStatus == "order_stopped")
+		return j.activeFendudu() && (j.SupplierStatus == "rejected" || j.SupplierStatus == "order_stopped" || confirmedFenduduPaymentFailure(j))
 	}
 	if j.Provider == refillProviderMuze {
 		return j.SupplierStatus == "rejected" || j.SupplierID != "" && (j.SupplierStatus == "failed" || j.SupplierStatus == "returned" || j.SupplierRefundPhase == "returned")

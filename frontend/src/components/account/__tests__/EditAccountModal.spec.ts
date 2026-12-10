@@ -398,6 +398,22 @@ function mountModal(account = buildAccount(), renderGroupSelector = false, rende
 }
 
 describe('EditAccountModal', () => {
+	it('sends the loaded configuration revision and preserves the draft on conflict', async () => {
+		const account = { ...buildAccount(), refill_config_revision: 'v1:loaded' }
+		updateAccountMock.mockReset().mockRejectedValue({ status: 409, error: 'ACCOUNT_CONFIG_CHANGED', message: 'Configuration changed' })
+		checkMixedChannelRiskMock.mockReset().mockResolvedValue({ has_risk: false })
+		const wrapper = mountModal(account)
+		const priority = wrapper.get<HTMLInputElement>('[data-tour="account-form-priority"]')
+		await priority.setValue(7)
+		await wrapper.get('form#edit-account-form').trigger('submit.prevent')
+		await flushPromises()
+		expect(updateAccountMock).toHaveBeenCalledTimes(1)
+		expect(updateAccountMock.mock.calls[0]?.[1]).toMatchObject({ refill_config_revision: 'v1:loaded', priority: 7 })
+		expect(priority.element.value).toBe('7')
+		expect(wrapper.emitted('close')).toBeUndefined()
+		expect(wrapper.emitted('updated')).toBeUndefined()
+		wrapper.unmount()
+	})
   it.each([0, 1, 4, 10])('shows and saves %s same-account retries for OAuth, including zero', async (count) => {
     const account = buildOpenAIOAuthParentAccount()
     account.extra = { same_account_retry_count: 3, custom_base_url: 'https://upstream.example' }

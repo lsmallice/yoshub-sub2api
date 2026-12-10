@@ -82,7 +82,10 @@ func reconcileRefillFailureReplacements(state *accountRefillState) {
 		j := &state.Jobs[i]
 		if j.ReplacementPending && (j.GroupID != state.Config.GroupID || j.Mode != state.Config.Mode || j.RotationGeneration != state.RotationGeneration) {
 			j.ReplacementPending = false
-			j.Error = "号商确认补号失败，预算预占已释放；规则已切换或轮转已重设，取消待补任务"
+			j.Error = "号商确认补号失败；规则已切换或轮转已重设，取消待补任务"
+			if j.BudgetReleased {
+				j.Error += "；本地预算预占已释放"
+			}
 		}
 	}
 }

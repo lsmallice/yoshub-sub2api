@@ -82,6 +82,8 @@ func TestFenduduOrderReceiptStates(t *testing.T) {
 					_, _ = fmt.Fprintf(w, `{"success":true,"cycle":{"id":"rvc_fixture","product":"pro20x","status":"paying","created_at":%q}}`, created)
 				case "/cycles":
 					_, _ = w.Write([]byte(`{"success":true,"items":[],"has_more":false}`))
+				case "/order-request":
+					_, _ = w.Write([]byte(`{"success":true,"found":false,"state":"not_found"}`))
 				case "/products":
 					_, _ = w.Write([]byte(`{"success":true,"products":[{"product":"pro20x","available_now":5}]}`))
 				default:

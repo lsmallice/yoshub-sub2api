@@ -18,6 +18,8 @@ import (
 const refillProviderFendudu = "fendudu"
 const fenduduProviderURL = "https://gpt.20251231.xyz/open-api/revoke/my"
 
+var errFenduduCycleNotFound = errors.New("粉嘟嘟原批次不存在")
+
 type FenduduProduct struct {
 	Product       string `json:"product"`
 	Label         string `json:"label"`
@@ -83,18 +85,22 @@ func (e *fenduduHTTPError) Error() string {
 func (e *fenduduHTTPError) Unwrap() error { return e.remote }
 
 type fenduduCycle struct {
-	ID           string `json:"id"`
-	Product      string `json:"product"`
-	Status       string `json:"status"`
-	Pushed       bool   `json:"pushed"`
-	PushProvider string `json:"push_provider"`
-	PushConfigID string `json:"push_config_id"`
-	AccountID    string `json:"sub2api_account_id"`
-	Email        string `json:"account_email"`
-	CreatedAt    string `json:"created_at"`
-	PushedAt     string `json:"pushed_at"`
-	RevokeAt     string `json:"revoke_at"`
-	DeadlineAt   string `json:"deadline_at"`
+	requestMatched bool
+	ID             string `json:"id"`
+	Product        string `json:"product"`
+	Status         string `json:"status"`
+	Pushed         bool   `json:"pushed"`
+	PushProvider   string `json:"push_provider"`
+	PushConfigID   string `json:"push_config_id"`
+	AccountID      string `json:"sub2api_account_id"`
+	Email          string `json:"account_email"`
+	CreatedAt      string `json:"created_at"`
+	PaidAt         string `json:"paid_at"`
+	MergedAt       string `json:"merged_at"`
+	DeliveryStatus string `json:"delivery_status"`
+	PushedAt       string `json:"pushed_at"`
+	RevokeAt       string `json:"revoke_at"`
+	DeadlineAt     string `json:"deadline_at"`
 }
 
 func (c fenduduCycle) expiresAt() *int64 {
@@ -156,7 +162,13 @@ func (p *httpFenduduProvider) request(ctx context.Context, token, method, path s
 	req.Header.Set("X-Api-Key", token)
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("Content-Type", "application/json")
-	resp, err := p.client.Do(req)
+	client := p.client
+	if method == http.MethodPost && path == "/order" {
+		copy := *client
+		copy.Timeout = 60 * time.Second
+		client = &copy
+	}
+	resp, err := client.Do(req)
 	if err != nil {
 		return &refillProviderTemporaryError{"粉嘟嘟连接中断，需核对原任务"}
 	}
@@ -199,11 +211,15 @@ func (p *httpFenduduProvider) Products(ctx context.Context, token string) ([]Fen
 	var out struct {
 		Success  bool             `json:"success"`
 		Products []FenduduProduct `json:"products"`
+		Error    string           `json:"error"`
 	}
 	if err := p.request(ctx, token, http.MethodGet, "/products", nil, &out); err != nil {
 		return nil, err
 	}
 	if !out.Success || out.Products == nil {
+		if message := fenduduPublicMessage(out.Error, token); message != "" {
+			return nil, errors.New(message)
+		}
 		return nil, errors.New("粉嘟嘟未返回有效产品次数，请检查对接码权限")
 	}
 	seen := map[string]bool{}
@@ -218,28 +234,23 @@ func (p *httpFenduduProvider) Products(ctx context.Context, token string) ([]Fen
 		if v.Label == "" {
 			v.Label = v.Product
 		}
-		if strings.TrimSpace(v.BlockedReason) != "" {
-			v.BlockedReason = "该产品当前不可下单，请在粉嘟嘟核对次数、时段和每日限额"
-		}
+		v.BlockedReason = fenduduPublicMessage(v.BlockedReason, token)
 	}
 	return out.Products, nil
 }
 
 func (p *httpFenduduProvider) Order(ctx context.Context, token string, j AccountRefillJob) (*fenduduOrder, error) {
-	if !validFenduduPlan(j.Plan) || !validFenduduIdentifier(j.FenduduConnectionID, true) {
-		return nil, errors.New("粉嘟嘟商品或推送连接无效，未发送下单请求")
+	body := j.FenduduOrderPayload
+	if body == nil {
+		var err error
+		body, err = buildFenduduOrderPayload(j)
+		if err != nil {
+			return nil, err
+		}
 	}
-	if len(j.ID) < 16 || !validFenduduIdentifier(j.ID, false) {
-		return nil, errors.New("粉嘟嘟下单请求编号无效，未发送下单请求")
+	if body.RequestID != j.ID || body.Product != j.Plan || body.Count != 1 {
+		return nil, errors.New("粉嘟嘟已保存的下单参数与原任务不符，未发送购买请求")
 	}
-	groups := make([]string, len(j.DeliveryGroupIDs))
-	for i, id := range j.DeliveryGroupIDs {
-		groups[i] = strconv.FormatInt(id, 10)
-	}
-	// Local delivery policy is applied to the exact pushed account. Disable
-	// supplier subscription automation, which could otherwise toggle scheduling.
-	body := map[string]any{"product": j.Plan, "count": 1, "request_id": j.ID, "sub2api_config_id": j.FenduduConnectionID,
-		"sub2api_group_ids": strings.Join(groups, ","), "subscription_schedule": 0, "auto_reorder": 0, "heal_reorder": 0, "push_fallback_config_id": ""}
 	var out fenduduOrder
 	err := p.request(ctx, token, http.MethodPost, "/order", body, &out)
 	out.Error = fenduduPublicMessage(out.Error, token)
@@ -251,11 +262,15 @@ func (p *httpFenduduProvider) Cycle(ctx context.Context, token, id string) (*fen
 	var out struct {
 		Success bool         `json:"success"`
 		Cycle   fenduduCycle `json:"cycle"`
+		Error   string       `json:"error"`
 	}
 	if err := p.request(ctx, token, http.MethodGet, "/cycle-detail?id="+url.QueryEscape(id), nil, &out); err != nil {
 		return nil, err
 	}
 	if !out.Success || out.Cycle.ID != id {
+		if !out.Success && out.Cycle.ID == "" && strings.TrimSpace(out.Error) == "批次不存在" {
+			return nil, errFenduduCycleNotFound
+		}
 		return nil, errors.New("粉嘟嘟未返回匹配的原订单")
 	}
 	return &out.Cycle, nil

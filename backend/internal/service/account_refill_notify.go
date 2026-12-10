@@ -274,7 +274,7 @@ func (s *AccountRefillService) notifyRefillFailed(ctx context.Context, state *ac
 	muzeRejected := (j.Provider == refillProviderMuze || j.Provider == refillProviderFendudu) && j.SupplierStatus == "rejected" || j.Provider == refillProviderFendudu && j.SupplierStatus == "order_stopped"
 	if !state.Config.Notifications.RefillStarted || !refillNotificationConfigured(state) ||
 		j.FailedNotificationAt != nil || j.Status != "failed" ||
-		(!muzeRejected && (j.SupplierID == "" || (j.SupplierStatus != "failed" && !(j.Provider == refillProviderMuze && (j.SupplierStatus == "returned" || j.SupplierRefundPhase == "returned"))))) {
+		(!muzeRejected && !confirmedFenduduPaymentFailure(*j) && (j.SupplierID == "" || (j.SupplierStatus != "failed" && !(j.Provider == refillProviderMuze && (j.SupplierStatus == "returned" || j.SupplierRefundPhase == "returned"))))) {
 		return nil
 	}
 	now := time.Now()
@@ -308,6 +308,8 @@ func (s *AccountRefillService) notifyRefillFailed(ctx context.Context, state *ac
 		outcome := j.Error
 		if j.SupplierStatus == "rejected" {
 			outcome = "粉嘟嘟拒绝本次下单，未创建订单：" + j.SupplierError
+		} else if j.SupplierStatus == "pay_failed" {
+			outcome = "粉嘟嘟确认支付失败，本单不再等待交付；次数或积分是否退回以号商记录为准"
 		}
 		content = fmt.Sprintf("Sub2API %s失败\n套餐：%s\n号商任务：%s\n结果：%s\n后续：%s", refillNotificationMode(j), j.Plan, refillSupplierTaskID(*j), outcome, next)
 	}

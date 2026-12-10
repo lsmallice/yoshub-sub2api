@@ -52,7 +52,7 @@ func TestRefillFailedMixedThreePlusOneContinuesWithBackupEnabled(t *testing.T) {
 				v.NextCheckAt = time.Now().Add(time.Hour)
 				v.Jobs[0].NextAttemptAt = time.Time{}
 				if v.Jobs[0].Provider == refillProviderFendudu {
-					fendudu.cycle.Status = "order_stopped"
+					fendudu.cycle.Status = "pay_failed"
 				} else {
 					muze.cycle.Status = "failed"
 				}
@@ -76,7 +76,7 @@ func TestRefillFailedMixedThreePlusOneContinuesWithBackupEnabled(t *testing.T) {
 		require.False(t, job.isBackup(), "confirmed failures cannot be intercepted by the backup rule")
 		require.Equal(t, previous, job.ReplacesJobID)
 		if i > 0 {
-			require.Equal(t, v.Jobs[1].Provider == refillProviderFendudu, v.Jobs[1].BudgetReleased, "a Muze failure without a refund receipt must not pretend to release prepaid quota")
+			require.False(t, v.Jobs[1].BudgetReleased, "a payment/supplier failure without a refund receipt must not pretend to release quota")
 			require.Equal(t, job.ID, v.Jobs[1].ReplacementJobID)
 		}
 		previous = job.ID

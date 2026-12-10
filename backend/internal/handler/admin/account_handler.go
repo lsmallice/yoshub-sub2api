@@ -151,6 +151,7 @@ type CreateAccountRequest struct {
 // UpdateAccountRequest represents update account request
 // 使用指针类型来区分"未提供"和"设置为0"
 type UpdateAccountRequest struct {
+	RefillConfigRevision    string                             `json:"refill_config_revision" binding:"omitempty,max=128"`
 	IPv6Rotation            *service.AccountIPv6RotationConfig `json:"ipv6_rotation"`
 	HealthDurationMinutes   *int                               `json:"health_duration_minutes" binding:"omitempty,min=1,max=525600"`
 	ProxyMode               string                             `json:"proxy_mode" binding:"omitempty,oneof=direct specified random least_used ovh_ipv6 ovh_ipv6_backup ovh_ipv6_next"`
@@ -1212,6 +1213,9 @@ func (h *AccountHandler) Update(c *gin.Context) {
 		updateCtx = ovhipv6.AccountEdit(updateCtx)
 	}
 	account, err := h.adminService.UpdateAccount(updateCtx, accountID, &service.UpdateAccountInput{
+		RefillConfigRevision: req.RefillConfigRevision,
+		RequireRefillConfigRevision: c.GetString("auth_method") == "jwt" && req.Extra != nil &&
+			(req.Priority != nil || req.Concurrency != nil || req.ProxyID != nil || req.ProxyMode != ""),
 		IPv6Rotation:           req.IPv6Rotation,
 		HealthDurationMinutes:  req.HealthDurationMinutes,
 		PrivacyEnabled:         req.PrivacyEnabled,

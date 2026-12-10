@@ -1296,6 +1296,7 @@ export interface AccountIPv6RotationConfig {
 }
 
 export interface Account {
+	refill_config_revision?: string
   ipv6_rotation?: AccountIPv6RotationConfig & { source_pool?: 'primary' | 'backup' }
   id: number
   name: string
@@ -1663,6 +1664,7 @@ export interface CreateAccountRequest {
 }
 
 export interface UpdateAccountRequest {
+	refill_config_revision?: string
   ipv6_rotation?: AccountIPv6RotationConfig
 	health_duration_minutes?: number
 	yoshub_priority_mode?: 'manual' | 'auto'

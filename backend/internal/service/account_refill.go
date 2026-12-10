@@ -268,6 +268,9 @@ type AccountRefillJob struct {
 	MuzeStudio             bool                        `json:"muze_studio,omitempty"`
 	FenduduVersion         int                         `json:"fendudu_version,omitempty"`
 	FenduduConnectionID    string                      `json:"fendudu_connection_id,omitempty"`
+	FenduduOrderPayload    *fenduduOrderPayload        `json:"fendudu_order_payload,omitempty"`
+	FenduduRequestVerified bool                        `json:"fendudu_request_verified,omitempty"`
+	FenduduPaymentObserved bool                        `json:"fendudu_payment_observed,omitempty"`
 	MuzeConnectionID       string                      `json:"muze_connection_id,omitempty"`
 	MuzeReloginAttempts    int                         `json:"muze_relogin_attempts,omitempty"`
 	MuzeReloginLastAt      *time.Time                  `json:"muze_relogin_last_at,omitempty"`

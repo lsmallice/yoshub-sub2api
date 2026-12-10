@@ -66,6 +66,8 @@ func TestRefillTimeoutNotifiesBlockedResultOnceAndCanBeDisabled(t *testing.T) {
 				switch scenario {
 				case "budget":
 					v.Config.DailyMaxPoints = 60
+					// The stalled order may belong to yesterday just after midnight.
+					v.Usage[time.Now().In(refillTimezone).Format("2006-01-02")] = AccountRefillDailyUsage{Count: 1, Points: 60}
 				case "balance":
 					p.available = 1
 				case "backoff":
@@ -248,6 +250,7 @@ func TestRefillTimeoutDoesNotPurchaseWithoutEligibilityOrFunds(t *testing.T) {
 					v.Config.PushEnabled = false
 				case "budget":
 					v.Config.DailyMaxPoints = 60
+					v.Usage[time.Now().In(refillTimezone).Format("2006-01-02")] = AccountRefillDailyUsage{Count: 1, Points: 60}
 				case "price":
 					v.Config.MaxUnitPrice = 1
 				case "balance":

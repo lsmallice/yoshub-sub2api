@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/config"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/adminaccess"
 	infraerrors "github.com/Wei-Shaw/sub2api/internal/pkg/errors"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/logger"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/pagination"
@@ -685,6 +686,10 @@ func (s *adminServiceImpl) CreateAccount(ctx context.Context, input *CreateAccou
 }
 
 func (s *adminServiceImpl) UpdateAccount(ctx context.Context, id int64, input *UpdateAccountInput) (*Account, error) {
+	if checked, _ := ctx.Value(refillConfigCheckedKey{}).(bool); !checked &&
+		(input.RefillConfigRevision != "" || input.RequireRefillConfigRevision || adminaccess.KeyIdentity(ctx) != "") {
+		return s.guardedRefillAccountUpdate(ctx, id, input)
+	}
 	if input.IPv6Rotation != nil {
 		return s.updateAccountIPv6Rotation(ctx, id, input)
 	}

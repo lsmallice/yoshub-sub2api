@@ -287,6 +287,11 @@ func (s *adminServiceImpl) ScopedAdminWrite(ctx context.Context, id int64, actio
 			}
 			input.GroupIDs = &groups
 		}
+		if fenduduLocallyManaged(a) {
+			// Check local ownership before allocating a proxy or toggling
+			// scheduling. Scoped push clients can only refresh credentials here.
+			return s.UpdateAccount(txctx, id, &UpdateAccountInput{Credentials: input.Credentials})
+		}
 		proxyMode, e := NormalizeAccountProxyMode(input.ProxyMode, input.ProxyID, input.RandomProxy)
 		if e != nil {
 			return nil, e
