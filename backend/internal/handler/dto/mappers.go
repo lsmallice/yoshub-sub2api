@@ -256,6 +256,7 @@ func AccountFromServiceShallow(a *service.Account) *Account {
 		openCodeGoUsage = state
 	}
 	out := &Account{
+		RefillConfigRevision:    service.AccountRefillConfigRevision(a),
 		IPv6Rotation:            a.IPv6Rotation,
 		ID:                      a.ID,
 		Name:                    a.Name,

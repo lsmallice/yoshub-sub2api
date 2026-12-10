@@ -13,7 +13,7 @@ export default {
   "fenduduHint": "Buy one account using the selected product allowance and the saved group rules and delivery settings, including concurrency, proxy, expiry and Codex compression. All products are loaded from the catalog; refresh to discover new categories. Product IDs and allowances remain separate without automatic substitution.",
   "fenduduForceHint": "Create a new Fendudu order, bypassing unresolved and pending order limits. Product quotas, daily limits and delivery checks still apply. Earlier orders may still arrive and consume quota.",
   "fenduduDownload": "Fendudu pushes accounts to the configured connection. Export delivered accounts from the account list.",
-  "fenduduOrderID": "Verified original Fendudu order ID",
+  "fenduduOrderID": "Original order ID (only if automatic recovery cannot confirm it)",
   "fenduduReconcile": "Link original order and continue",
   "supplierBalances": "Configured supplier balances",
   "muzeRemaining": "Remaining units",

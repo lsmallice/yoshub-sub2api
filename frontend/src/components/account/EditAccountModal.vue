@@ -5864,6 +5864,9 @@ const handleSubmit = async () => {
   }
 
   const updatePayload: Record<string, unknown> = { ...form }
+	if (props.account.refill_config_revision) {
+		updatePayload.refill_config_revision = props.account.refill_config_revision
+	}
   const savedRotation = props.account.ipv6_rotation ?? { enabled: false, interval_minutes: 20, proxy_mode: 'ovh_ipv6_same_pool' }
   const rotationChanged = (['enabled', 'interval_minutes', 'proxy_mode'] as const).some(key => ipv6Rotation.value[key] !== savedRotation[key])
   const proxyChanged = Boolean(proxyMode.value) || (form.proxy_id ?? null) !== (props.account.proxy_id ?? null)

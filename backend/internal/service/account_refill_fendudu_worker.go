@@ -26,7 +26,11 @@ func validateFenduduCycle(c *fenduduCycle, j AccountRefillJob) error {
 		return errors.New("粉嘟嘟订单的推送连接与本任务不匹配")
 	}
 	created, err := time.Parse(time.RFC3339Nano, c.CreatedAt)
-	if err != nil || created.Before(j.SubmissionStartedAt.Add(-30*time.Second)) || created.After(j.SubmissionStartedAt.Add(5*time.Minute)) {
+	window := 5 * time.Minute
+	if j.FenduduRequestVerified {
+		window = 30 * time.Minute
+	}
+	if err != nil || created.Before(j.SubmissionStartedAt.Add(-30*time.Second)) || created.After(j.SubmissionStartedAt.Add(window)) {
 		return errors.New("粉嘟嘟订单创建时间与本次下单不匹配")
 	}
 	return nil
@@ -67,8 +71,22 @@ func (s *AccountRefillService) advanceFenduduJob(ctx context.Context, state *acc
 			cycle, err := s.recoverFenduduOrder(ctx, token, state, *j)
 			j.Attempts++
 			if err != nil {
+				var rejected *fenduduRequestRejectedError
+				if errors.As(err, &rejected) {
+					j.Status, j.SupplierStatus, j.SupplierError = "failed", "rejected", rejected.Error()
+					j.Error, j.FinishedAt, j.BudgetReleased = "粉嘟嘟原请求已确认未建单："+rejected.Error(), &now, true
+					state.Fendudu.CheckedAt = nil
+					if err := s.confirmRefillFailure(ctx, state, j); err != nil {
+						return err
+					}
+					if err := s.notifyRefillFailed(ctx, state, j, persist); err != nil {
+						return err
+					}
+					return persist()
+				}
 				j.Status, j.Error = "blocked", "粉嘟嘟尚未确认唯一交付，正在只读核对原订单；不会重复下单"
 				j.NextAttemptAt = nextRefillOrderPoll(err)
+				j.SupplierError = fenduduPublicMessage(err.Error(), token)
 				if j.SupplierStatus == "pending" {
 					j.Status, j.Error = "processing", "粉嘟嘟已受理，等待原订单生成；正在只读核对，不会重复下单"
 				}
@@ -86,11 +104,20 @@ func (s *AccountRefillService) advanceFenduduJob(ctx context.Context, state *acc
 				return persist()
 			}
 			j.SupplierID, j.Status, j.Error, j.SupplierError = cycle.ID, "processing", "", ""
+			j.FenduduRequestVerified = cycle.requestMatched
 			state.Fendudu.CheckedAt = nil
 			if err := persist(); err != nil {
 				return err
 			}
 		} else {
+			if j.FenduduOrderPayload == nil {
+				payload, err := buildFenduduOrderPayload(*j)
+				if err != nil {
+					j.Status, j.Error = "blocked", err.Error()
+					return persist()
+				}
+				j.FenduduOrderPayload = payload
+			}
 			j.SubmissionStartedAt, j.Status = &now, "submitting"
 			j.Attempts++
 			if err := persist(); err != nil {

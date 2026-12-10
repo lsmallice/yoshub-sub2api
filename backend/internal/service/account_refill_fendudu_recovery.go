@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"errors"
+	"net/http"
 	"time"
 )
 
@@ -14,6 +15,15 @@ var errFenduduPushPending = errors.New("粉嘟嘟原订单已确认，等待推�
 func (s *AccountRefillService) recoverFenduduOrder(ctx context.Context, token string, state *accountRefillState, j AccountRefillJob) (*fenduduCycle, error) {
 	ctx, cancel := context.WithTimeout(ctx, 25*time.Second)
 	defer cancel()
+	if reader, ok := s.fenduduClient().(fenduduRequestReader); ok {
+		cycle, err := s.recoverFenduduRequest(ctx, reader, token, state, j)
+		var remote *refillProviderError
+		if !errors.As(err, &remote) || remote.code != http.StatusNotFound {
+			return cycle, err
+		}
+		// Older deployments lack this endpoint. Only an explicit 404 permits
+		// legacy read-only matching; timeouts/not_found never guess another order.
+	}
 	reader, ok := s.fenduduClient().(fenduduCycleReader)
 	if !ok || j.SubmissionStartedAt == nil {
 		return nil, errors.New("粉嘟嘟下单结果不确定，请核对并关联原订单 ID；不会重复下单")

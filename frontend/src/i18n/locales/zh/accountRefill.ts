@@ -13,7 +13,7 @@ export default {
   "fenduduHint": "每次补入 1 个所选商品，扣 1 次预购次数。沿用当前分组已保存的补号规则与全部推送设置，包括并发、代理、到期策略和 Codex 请求压缩。全部套餐由商品接口加载，刷新可获取新增品类；按商品编号及各自次数下单，不自动换成其他套餐。",
   "fenduduForceHint": "创建新的粉嘟嘟订单，跳过原任务待核对和在途上限，仍校验产品次数、每日上限及推送设置。原订单仍可能交付并扣次数。",
   "fenduduDownload": "粉嘟嘟 通过已配置的连接推送账号。交付后可在账号列表导出。",
-  "fenduduOrderID": "核对后的粉嘟嘟原订单 ID",
+  "fenduduOrderID": "手动关联原订单 ID（仅自动找回无法确认时使用）",
   "fenduduReconcile": "关联原订单并继续核对",
   "supplierBalances": "已配置渠道余额",
   "muzeRemaining": "剩余次数",
