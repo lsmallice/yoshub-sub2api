@@ -189,6 +189,11 @@ func (s *AccountRefillService) advanceFenduduJob(ctx context.Context, state *acc
 	j.Attempts++
 	j.NextAttemptAt = nextRefillOrderPoll(err)
 	if err != nil {
+		if errors.Is(err, errFenduduCycleNotFound) && j.SupplierStatus == "pay_failed" &&
+			j.SupplierID != "" && (j.ManualRequestID != "" || j.Reason == "手动补号" || j.DailyBatchID != "") &&
+			!j.FenduduPaymentObserved && j.AccountID == 0 && !j.ResultReady && j.ExpiresAt == nil && j.SupplierExpiresAt == nil {
+			return s.finishFenduduPaymentFailure(ctx, state, j, now, "此前号商已确认支付失败，原批次现已不可查询；本地结束交付等待，次数或积分是否退回以号商记录为准", persist)
+		}
 		j.Error = "粉嘟嘟订单查询暂不可用，继续核对原订单"
 		var remote *refillProviderError
 		if errors.As(err, &remote) && remote.code == 429 {
@@ -212,18 +217,7 @@ func (s *AccountRefillService) advanceFenduduJob(ctx context.Context, state *acc
 			j.Status, j.Error = "blocked", "粉嘟嘟返回支付失败，但原单存在已支付或已交付记录，需核对；未按失败重补"
 			return persist()
 		}
-		j.Status, j.Error, j.FinishedAt = "failed", "粉嘟嘟确认支付失败，本单不再等待交付；次数或积分是否退回以号商记录为准", &now
-		// Supply failure ends the in-flight slot, not the financial reservation.
-		// Refresh the catalog before any replacement; never fabricate a refund.
-		j.BudgetReleased, j.ResultReady = false, false
-		state.Fendudu.CheckedAt = nil
-		if err := s.confirmRefillFailure(ctx, state, j); err != nil {
-			return err
-		}
-		if err := s.notifyRefillFailed(ctx, state, j, persist); err != nil {
-			return err
-		}
-		return persist()
+		return s.finishFenduduPaymentFailure(ctx, state, j, now, "粉嘟嘟确认支付失败，本单不再等待交付；次数或积分是否退回以号商记录为准", persist)
 	}
 	if cycle.Status == "order_stopped" {
 		j.Status, j.Error, j.FinishedAt, j.BudgetReleased = "failed", "粉嘟嘟已停止订单，未扣预购次数", &now, true
@@ -291,6 +285,21 @@ func fenduduPaymentObserved(c *fenduduCycle, j AccountRefillJob) bool {
 func confirmedFenduduPaymentFailure(j AccountRefillJob) bool {
 	return j.activeFendudu() && j.Status == "failed" && j.SupplierStatus == "pay_failed" &&
 		j.SupplierID != "" && !j.FenduduPaymentObserved && j.AccountID == 0
+}
+
+func (s *AccountRefillService) finishFenduduPaymentFailure(ctx context.Context, state *accountRefillState, j *AccountRefillJob, now time.Time, message string, persist func() error) error {
+	j.Status, j.Error, j.FinishedAt = "failed", message, &now
+	// End the supply slot without inventing a financial refund. The catalog
+	// remains authoritative for the next purchase's available allowance.
+	j.BudgetReleased, j.ResultReady = false, false
+	state.Fendudu.CheckedAt = nil
+	if err := s.confirmRefillFailure(ctx, state, j); err != nil {
+		return err
+	}
+	if err := s.notifyRefillFailed(ctx, state, j, persist); err != nil {
+		return err
+	}
+	return persist()
 }
 
 func (s *AccountRefillService) fenduduPushedAccount(ctx context.Context, j *AccountRefillJob, cycle *fenduduCycle) (*Account, error) {

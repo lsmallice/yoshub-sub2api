@@ -18,6 +18,8 @@ import (
 const refillProviderFendudu = "fendudu"
 const fenduduProviderURL = "https://gpt.20251231.xyz/open-api/revoke/my"
 
+var errFenduduCycleNotFound = errors.New("粉嘟嘟原批次不存在")
+
 type FenduduProduct struct {
 	Product       string `json:"product"`
 	Label         string `json:"label"`
@@ -260,11 +262,15 @@ func (p *httpFenduduProvider) Cycle(ctx context.Context, token, id string) (*fen
 	var out struct {
 		Success bool         `json:"success"`
 		Cycle   fenduduCycle `json:"cycle"`
+		Error   string       `json:"error"`
 	}
 	if err := p.request(ctx, token, http.MethodGet, "/cycle-detail?id="+url.QueryEscape(id), nil, &out); err != nil {
 		return nil, err
 	}
 	if !out.Success || out.Cycle.ID != id {
+		if !out.Success && out.Cycle.ID == "" && strings.TrimSpace(out.Error) == "批次不存在" {
+			return nil, errFenduduCycleNotFound
+		}
 		return nil, errors.New("粉嘟嘟未返回匹配的原订单")
 	}
 	return &out.Cycle, nil

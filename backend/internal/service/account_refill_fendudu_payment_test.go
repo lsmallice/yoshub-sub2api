@@ -221,3 +221,77 @@ func TestFenduduCycleDecodesPaymentEvidence(t *testing.T) {
 	require.NoError(t, json.Unmarshal(raw, &restored))
 	require.True(t, restored.FenduduPaymentObserved)
 }
+
+func TestFenduduMissingHistoricalPaymentFailureCannotFundRepurchase(t *testing.T) {
+	for _, mode := range []string{"manual", "daily", "automatic", "unknown_status", "payment_seen", "account", "ready", "lease", "http_error", "unauthorized", "contradictory_id"} {
+		t.Run(mode, func(t *testing.T) {
+			s, store, original, _ := fenduduHarness(t)
+			ctx := context.Background()
+			require.NoError(t, s.Manual(ctx, fenduduRequest()))
+			require.NoError(t, s.run(ctx, false))
+			store.mutate(t, func(v *accountRefillState) {
+				j := &v.Jobs[0]
+				j.SupplierStatus = "pay_failed"
+				switch mode {
+				case "daily":
+					j.ManualRequestID, j.Reason, j.DailyBatchID = "", "每日定时", "daily"
+				case "automatic":
+					j.ManualRequestID, j.Reason = "", "健康储备不足"
+				case "unknown_status":
+					j.SupplierStatus = "paying"
+				case "payment_seen":
+					j.FenduduPaymentObserved = true
+				case "account":
+					j.AccountID = 344
+				case "ready":
+					j.ResultReady = true
+				case "lease":
+					at := time.Now().Add(time.Hour).Unix()
+					j.SupplierExpiresAt = &at
+				}
+			})
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				require.Equal(t, http.MethodGet, r.Method, "historical failure must never buy again")
+				if r.URL.Path == "/products" {
+					_, _ = w.Write([]byte(`{"success":true,"products":[{"product":"pro20x","available_now":5}]}`))
+					return
+				}
+				require.Equal(t, "/cycle-detail", r.URL.Path)
+				require.Equal(t, "rvc_fixture", r.URL.Query().Get("id"))
+				switch mode {
+				case "http_error":
+					w.WriteHeader(503)
+				case "unauthorized":
+					_, _ = w.Write([]byte(`{"success":false,"error":"未授权"}`))
+				case "contradictory_id":
+					_, _ = w.Write([]byte(`{"success":false,"error":"批次不存在","cycle":{"id":"another"}}`))
+				default:
+					_, _ = w.Write([]byte(`{"success":false,"error":"批次不存在"}`))
+				}
+			}))
+			defer server.Close()
+			provider := newHTTPFenduduProvider()
+			provider.base, s.fendudu = server.URL, provider
+			for range 2 {
+				refillDue(t, store)
+				require.NoError(t, s.run(ctx, false))
+			}
+			state, err := decodeAccountRefillState(store.raw)
+			require.NoError(t, err)
+			require.Len(t, state.Jobs, 1)
+			j := state.Jobs[0]
+			if mode == "manual" || mode == "daily" {
+				require.Equal(t, "failed", j.Status)
+				require.Contains(t, j.Error, "此前号商已确认支付失败")
+				require.NotNil(t, j.FinishedAt)
+			} else {
+				require.Equal(t, "processing", j.Status)
+				require.Nil(t, j.FinishedAt)
+			}
+			require.False(t, j.BudgetReleased)
+			require.False(t, j.ReplacementPending)
+			require.Empty(t, j.ReplacementJobID)
+			require.Equal(t, 1, original.orders)
+		})
+	}
+}
