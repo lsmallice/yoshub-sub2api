@@ -38,7 +38,7 @@ func refillDailyScheduleEnabled(c AccountRefillConfig) bool {
 
 func validateRefillDailySchedules(c AccountRefillConfig) error {
 	if c.DailySchedules == nil {
-		return validateRefillDailySchedule(c.DailySchedule)
+		return validateRefillDailyScheduleForProvider(c.DailySchedule, c.automaticProvider())
 	}
 	if len(c.DailySchedules) > 20 {
 		return errors.New("最多配置 20 个每日定时补号任务")
@@ -50,11 +50,18 @@ func validateRefillDailySchedules(c AccountRefillConfig) error {
 			return errors.New("定时任务标识无效或重复，请刷新后重试")
 		}
 		seen[row.ID] = true
-		if err := validateRefillDailySchedule(&row); err != nil {
+		if err := validateRefillDailyScheduleForProvider(&row, c.automaticProvider()); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+func validateRefillDailyScheduleForProvider(c *AccountRefillDailySchedule, provider string) error {
+	if c != nil && c.Plan != "" && !validRefillPlanForProvider(provider, c.Plan) {
+		return errors.New("定时补号套餐与号商不匹配")
+	}
+	return validateRefillDailySchedule(c)
 }
 
 func validateRefillDailySchedule(c *AccountRefillDailySchedule) error {
@@ -65,7 +72,7 @@ func validateRefillDailySchedule(c *AccountRefillDailySchedule) error {
 		return errors.New("定时补号执行日期须为每天或中国法定工作日")
 	}
 	clock, err := time.Parse("15:04", c.Time)
-	if err != nil || clock.Format("15:04") != c.Time || c.Quantity < 1 || c.Quantity > 100 || !slices.Contains([]string{"", "pro5x", "pro20x"}, c.Plan) {
+	if err != nil || clock.Format("15:04") != c.Time || c.Quantity < 1 || c.Quantity > 100 || (c.Plan != "" && !validRefillPlanID(c.Plan)) {
 		return errors.New("每日定时补号须设置 HH:mm 时间和 1–100 个账号")
 	}
 	return nil

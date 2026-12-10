@@ -75,7 +75,7 @@ func refillTimeoutCandidate(state *accountRefillState, jobs []AccountRefillJob, 
 			candidate = j
 		}
 	}
-	if candidate == nil || now.Before(deadline) || !slices.Contains([]string{"pro5x", "pro20x"}, candidate.Plan) {
+	if candidate == nil || now.Before(deadline) || !validRefillPlanForProvider(candidate.Provider, candidate.Plan) {
 		return nil
 	}
 	return candidate

@@ -12,9 +12,12 @@ type AccountRefillQuotaThreshold struct {
 }
 
 func validateRefillPlanQuotas(c AccountRefillConfig) error {
+	if len(c.PlanQuotaThresholds) > 128 {
+		return errors.New("最多配置 128 个套餐的额度阈值")
+	}
 	for plan, threshold := range c.PlanQuotaThresholds {
-		if plan != "pro5x" && plan != "pro20x" {
-			return errors.New("套餐额度阈值仅支持 Pro5x 和 Pro20x")
+		if !validRefillPlanID(plan) {
+			return errors.New("套餐额度阈值的套餐标识无效")
 		}
 		for _, value := range []float64{threshold.MinRemaining5h, threshold.MinRemaining7d} {
 			if math.IsNaN(value) || math.IsInf(value, 0) || value < 0 || value > 100 {
@@ -26,6 +29,7 @@ func validateRefillPlanQuotas(c AccountRefillConfig) error {
 }
 
 func normalizeRefillPlan(value string) string {
+	original := value
 	value = strings.NewReplacer(" ", "", "_", "", "-", "").Replace(strings.ToLower(strings.TrimSpace(value)))
 	switch value {
 	case "pro5", "pro5x", "prolite":
@@ -33,16 +37,27 @@ func normalizeRefillPlan(value string) string {
 	case "pro20", "pro20x", "pro", "chatgptpro":
 		return "pro20x"
 	}
+	if validRefillPlanID(original) {
+		return original
+	}
 	return ""
 }
 
 func refillAccountPlan(a *Account, jobs []AccountRefillJob) string {
+	// Delivery metadata is an exact supplier ID; only credential fallbacks need
+	// legacy aliases such as "pro" and "Pro Lite".
+	if value, _ := a.Extra["refill_plan"].(string); validRefillPlanID(value) {
+		return value
+	}
 	if value, _ := a.Extra["refill_plan"].(string); normalizeRefillPlan(value) != "" {
 		return normalizeRefillPlan(value)
 	}
 	// Historical API imports have the original purchase in their durable jobs.
 	if jobID, _ := a.Extra["refill_job_id"].(string); jobID != "" {
 		for _, job := range jobs {
+			if job.ID == jobID && job.AccountID == a.ID && validRefillPlanID(job.Plan) {
+				return job.Plan
+			}
 			if job.ID == jobID && job.AccountID == a.ID && normalizeRefillPlan(job.Plan) != "" {
 				return normalizeRefillPlan(job.Plan)
 			}

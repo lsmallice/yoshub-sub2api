@@ -22,6 +22,7 @@ type RefillQuote struct {
 	muzeStudio    bool
 	Service       string  `json:"service"`
 	Plan          string  `json:"plan"`
+	Label         string  `json:"label,omitempty"`
 	Price         float64 `json:"price"`
 	PriceVersion  int64   `json:"price_version"`
 	Enabled       bool    `json:"enabled"`
@@ -196,9 +197,16 @@ func (p *httpRefillProvider) Catalog(ctx context.Context, t string) (*RefillCata
 	if math.IsNaN(out.Available) || math.IsInf(out.Available, 0) || out.Available < 0 || len(out.Items) == 0 {
 		return nil, errors.New("号商报价无效")
 	}
+	seen := make(map[string]bool)
 	for _, q := range out.Items {
 		if q.Price < 0 || math.IsNaN(q.Price) || math.IsInf(q.Price, 0) || q.PriceVersion <= 0 {
 			return nil, errors.New("号商报价无效")
+		}
+		if q.Service == "refill" {
+			if !validRefillPlanID(q.Plan) || seen[q.Plan] {
+				return nil, errors.New("号商补号套餐标识无效或重复")
+			}
+			seen[q.Plan] = true
 		}
 	}
 	return &out, nil

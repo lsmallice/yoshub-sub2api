@@ -13,7 +13,11 @@ func validateRefillRotation(c AccountRefillConfig) error {
 		if !slices.Contains([]string{"", "1208", refillProviderMuze, refillProvider558669}, step.Provider) {
 			return errors.New("轮转步骤的号商须为 1208、Muze、558669 或跟随分组主号商")
 		}
-		if !slices.Contains([]string{"pro5x", "pro20x"}, step.Plan) || step.Count < 1 || step.Count > 100 {
+		provider := step.Provider
+		if provider == "" {
+			provider = c.automaticProvider()
+		}
+		if !validRefillPlanForProvider(provider, step.Plan) || step.Count < 1 || step.Count > 100 {
 			return errors.New("轮转步骤须选择有效套餐，数量须为 1–100")
 		}
 	}

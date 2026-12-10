@@ -67,7 +67,7 @@ func TestRefillDailyScheduleMigrationAndValidation(t *testing.T) {
 	require.True(t, state.DailyScheduleStatuses["legacy"].NextAt.Equal(due), "migration preserves an already due task")
 	require.Nil(t, state.Config.DailySchedule)
 	for _, change := range []func(*AccountRefillConfig){
-		func(c *AccountRefillConfig) { c.DailySchedules[0].Plan = "unknown" },
+		func(c *AccountRefillConfig) { c.DailySchedules[0].Plan = "invalid/plan" },
 		func(c *AccountRefillConfig) { c.DailySchedules[0].ID = "" },
 		func(c *AccountRefillConfig) { c.DailySchedules = append(c.DailySchedules, c.DailySchedules[0]) },
 		func(c *AccountRefillConfig) {

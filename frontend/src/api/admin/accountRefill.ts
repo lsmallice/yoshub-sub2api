@@ -4,7 +4,7 @@ export type RefillProvider = '1208' | 'muze' | '558669'
 export interface RefillCatalog {
   available: number
   reserved?: number
-  items: { service: string; plan: string; price: number; price_version: number; enabled: boolean; reason?: string; terms: string }[]
+  items: { service: string; plan: string; label?: string; price: number; price_version: number; enabled: boolean; reason?: string; terms: string }[]
 }
 export interface Supplier558669View {
   token_configured: boolean

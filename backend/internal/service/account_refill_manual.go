@@ -33,7 +33,7 @@ func invalidManualRefill(message string) error {
 
 func validateManualRefillRequest(r ManualAccountRefillRequest, now time.Time) error {
 	parts := strings.Split(r.RequestID, ":")
-	validPlan := r.Plan == "pro5x" || r.Plan == "pro20x"
+	validPlan := validRefillPlanForProvider(r.Provider, r.Plan)
 	if r.Provider == refillProviderMuze {
 		validPlan = validMuzeIdentifier(r.Plan, false) && muzeTier(r.Plan) != ""
 	}

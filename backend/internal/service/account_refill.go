@@ -130,9 +130,12 @@ func (c AccountRefillConfig) Validate() error {
 	if c.TimeoutRetryMinutes != nil && (*c.TimeoutRetryMinutes < 1 || *c.TimeoutRetryMinutes > 1440) {
 		return errors.New("补号超时重试时间须为 1–1440 分钟")
 	}
+	if len(c.PlanImportConcurrency) > 128 {
+		return errors.New("最多配置 128 个套餐的账号并发")
+	}
 	for plan, concurrency := range c.PlanImportConcurrency {
-		if (plan != "pro5x" && plan != "pro20x") || concurrency < 1 || concurrency > 10000 {
-			return errors.New("套餐账号并发仅支持 Pro5x 和 Pro20x，须为 1–10000")
+		if !validRefillPlanID(plan) || concurrency < 1 || concurrency > 10000 {
+			return errors.New("套餐标识无效或账号并发不在 1–10000 范围内")
 		}
 	}
 	if err := validateRefillPlanQuotas(c); err != nil {
@@ -150,7 +153,7 @@ func (c AccountRefillConfig) Validate() error {
 	if math.IsNaN(c.Notifications.LowBalanceThreshold) || math.IsInf(c.Notifications.LowBalanceThreshold, 0) || c.Notifications.LowBalanceThreshold < 0 || c.Notifications.LowBalanceThreshold > 1e7 {
 		return errors.New("余额预警阈值须为 0–10000000 积分")
 	}
-	if c.GroupID <= 0 || !slices.Contains([]string{"pro5x", "pro20x"}, c.Plan) ||
+	if c.GroupID <= 0 || !validRefillPlanForProvider(c.automaticProvider(), c.Plan) ||
 		!slices.Contains([]string{"capacity", "fixed", "interval"}, c.Mode) || !slices.Contains(c.DeliveryGroupIDs, c.GroupID) || len(c.DeliveryGroupIDs) > 100 ||
 		c.MaxInFlight < 1 || c.MaxInFlight > 20 || c.IntervalMinutes < 1 || c.IntervalMinutes > 10080 || c.IntervalQuantity < 1 || c.IntervalQuantity > 100 ||
 		c.MinReady < 1 || c.MaxReady < c.MinReady || c.MaxReady > 100 ||

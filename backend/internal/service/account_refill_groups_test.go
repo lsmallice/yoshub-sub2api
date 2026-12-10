@@ -178,7 +178,7 @@ func TestAccountRefillRotationCannotAdvanceWithoutReservation(t *testing.T) {
 }
 
 func TestAccountRefillRotationValidation(t *testing.T) {
-	for _, rows := range [][]AccountRefillRotationStep{nil, {{Plan: "unknown", Count: 1}}, {{Plan: "pro20x", Count: 0}}, {{Plan: "pro20x", Count: 101}}, make([]AccountRefillRotationStep, 21)} {
+	for _, rows := range [][]AccountRefillRotationStep{nil, {{Plan: "invalid/plan", Count: 1}}, {{Plan: "pro20x", Count: 0}}, {{Plan: "pro20x", Count: 101}}, make([]AccountRefillRotationStep, 21)} {
 		c := refillTestConfig()
 		c.RotationEnabled = true
 		c.Rotation = rows

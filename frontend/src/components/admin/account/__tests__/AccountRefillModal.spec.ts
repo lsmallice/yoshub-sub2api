@@ -21,7 +21,7 @@ const config = {
  import_concurrency: 60, window_enabled: false, window_start: '09:00', window_end: '23:00',
  delivery: { ws_mode: 'http_bridge', proxy_mode: 'direct', proxy_id: null, name_template: '', notes_template: '', priority: 1, load_factor: 0, rate_multiplier: 1, status: 'active', schedulable: true, auto_pause_on_expired: true, fingerprint_mode: 'full', expiry_mode: 'rental', fixed_expires_at: null, model_mapping: {} }
 }
-function response(revision = 1) { return { config: structuredClone(config), revision, token_configured: true, key: { label: 'key label', scope: 'write', expires_at: '2027-01-29T12:59:37Z' }, wallet: { balance: 4825.5, held: 60, available: 4765.5 }, identity_at: '2026-10-31T12:00:00Z', catalog: { items: [{ service: 'refill', plan: 'pro5x', price: 60, enabled: true }] }, jobs: [], evaluation: { ready: 1, accounts: [] }, daily: {}, message: 'ready' } }
+function response(revision = 1) { return { config: structuredClone(config), revision, token_configured: true, key: { label: 'key label', scope: 'write', expires_at: '2027-01-29T12:59:37Z' }, wallet: { balance: 4825.5, held: 60, available: 4765.5 }, identity_at: '2026-10-31T12:00:00Z', catalog: { items: ['pro5x', 'pro20x'].map(plan => ({ service: 'refill', plan, price: 60, price_version: 1, enabled: true })) }, jobs: [], evaluation: { ready: 1, accounts: [] }, daily: {}, message: 'ready' } }
 async function open() { const wrapper = mount(AccountRefillModal, { props: { show: true }, global: { stubs: { BaseDialog: { template: '<div><slot/><slot name="footer"/></div>' } } } }); await flushPromises(); return wrapper }
 function responseWithJobs(count: number) {
  return { ...response(), jobs: Array.from({ length: count }, (_, i) => ({
@@ -45,6 +45,81 @@ async function openProgress() {
 describe('AccountRefillModal', () => {
  beforeEach(() => { sessionStorage.clear(); vi.useFakeTimers(); vi.resetAllMocks(); getImportThreshold.mockResolvedValue(99); get.mockResolvedValue(response()); save.mockImplementation(async (cfg) => ({ ...response(2), config: cfg })); check.mockResolvedValue(response()); manual.mockResolvedValue(response()) })
  afterEach(() => vi.useRealTimers())
+ it('uses the supplier catalog for manual, automatic, rotation and daily plans', async () => {
+  const data = response()
+  data.catalog.items.push({ service: 'refill', plan: 'pro50x', price: 150, price_version: 2, enabled: true })
+  data.catalog.items.push({ service: 'recharge', plan: 'credit-only', price: 1, price_version: 1, enabled: true })
+  get.mockResolvedValue(data)
+  const w = await open()
+  await w.findAll('nav button').find(b => b.text() === 'accountRefill.manual')!.trigger('click')
+  expect(w.get('[data-testid="manual-refill-plan"]').text()).toContain('Pro50x')
+  expect(w.get('[data-testid="manual-refill-plan"]').text()).not.toContain('credit-only')
+  await w.get('[data-testid="manual-refill-plan"]').setValue('pro50x')
+  await w.get('[data-testid="manual-refill-submit"]').trigger('click'); await flushPromises()
+  expect(manual.mock.calls[0]![0].plan).toBe('pro50x')
+  await w.findAll('nav button').find(b => b.text() === 'accountRefill.rules')!.trigger('click')
+  get.mockResolvedValue(data); check.mockResolvedValue(data)
+  await vi.advanceTimersByTimeAsync(15000); await flushPromises()
+  await w.get('[data-testid="refill-automatic-plan"]').setValue('pro50x')
+  await w.get('[data-testid="refill-daily-add"]').trigger('click')
+  await w.get('[data-testid="refill-daily-plan"]').setValue('pro50x')
+  await w.get('[data-testid="refill-rotation-enabled"]').setValue(true)
+  await w.get('[data-testid="refill-rotation-plan-0"]').setValue('pro50x')
+  await w.get('[data-testid="refill-concurrency-pro50x"]').setValue(90)
+  await w.get('[data-testid="refill-quota-pro50x-enabled"]').setValue(true)
+  await w.get('form').trigger('submit'); await flushPromises()
+  expect(save).toHaveBeenCalledTimes(1)
+  expect(save.mock.calls[0]![0]).toMatchObject({ plan: 'pro50x', rotation: [expect.objectContaining({ plan: 'pro50x' }), expect.anything()], daily_schedules: [expect.objectContaining({ plan: 'pro50x' })], plan_import_concurrency: { pro50x: 90 }, plan_quota_thresholds: { pro50x: expect.anything() } })
+  w.unmount()
+ })
+ it('shows a disabled upstream plan and enables it on refresh without changing the saved rule', async () => {
+  const data = response()
+  data.catalog.items.push({ service: 'refill', plan: 'pro50x', price: 150, price_version: 2, enabled: false })
+  get.mockResolvedValue(data)
+  const w = await open()
+  await w.findAll('nav button').find(b => b.text() === 'accountRefill.manual')!.trigger('click')
+  expect(w.get('[data-testid="manual-refill-plan"] option[value="pro50x"]').attributes('disabled')).toBeDefined()
+  expect(w.get('[data-testid="manual-refill-plan"] option[value="pro50x"]').text()).toContain('accountRefill.planUnavailable')
+  const enabled = structuredClone(data); enabled.catalog.items[2]!.enabled = true
+  get.mockResolvedValue(enabled)
+  await vi.advanceTimersByTimeAsync(15000); await flushPromises()
+  expect(w.get('[data-testid="manual-refill-plan"] option[value="pro50x"]').attributes('disabled')).toBeUndefined()
+  await w.get('[data-testid="manual-refill-plan"]').setValue('pro50x')
+  get.mockResolvedValue(data)
+  await vi.advanceTimersByTimeAsync(15000); await flushPromises()
+  expect(w.get<HTMLSelectElement>('[data-testid="manual-refill-plan"]').element.value).toBe('pro50x')
+  expect(w.get('[data-testid="manual-refill-submit"]').attributes('disabled')).toBeDefined()
+  expect(w.get('[data-testid="manual-refill-force"]').attributes('disabled')).toBeDefined()
+  expect(save).not.toHaveBeenCalled()
+  expect(manual).not.toHaveBeenCalled()
+  w.unmount()
+ })
+ it('retains an unlisted pending plan and retries the original idempotency key', async () => {
+  const request = { request_id: `${Date.now()}:aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa`, plan: 'pro50x', revision: 1, group_id: 2 }
+  sessionStorage.setItem('yoshub:manual-refill:pending:v2', JSON.stringify([request]))
+  const w = await open()
+  await w.findAll('nav button').find(b => b.text() === 'accountRefill.manual')!.trigger('click')
+  expect(w.get<HTMLSelectElement>('[data-testid="manual-refill-plan"]').element.value).toBe('pro50x')
+  expect(w.get('[data-testid="manual-refill-submit"]').attributes('disabled')).toBeUndefined()
+  expect(w.get('[data-testid="manual-refill-force"]').attributes('disabled')).toBeDefined()
+  await w.get('[data-testid="manual-refill-submit"]').trigger('click'); await flushPromises()
+  expect(manual).toHaveBeenCalledWith(request)
+  w.unmount()
+ })
+ it('preserves a saved unlisted plan and its overrides while editing other settings', async () => {
+  const data = { ...response(), config: { ...structuredClone(config), plan: 'pro50x', plan_import_concurrency: { pro50x: 85 }, plan_quota_thresholds: { pro50x: { min_remaining_5h: 10, min_remaining_7d: 20 } } } }
+  get.mockResolvedValue(data)
+  const w = await open()
+  expect(w.get<HTMLSelectElement>('[data-testid="refill-automatic-plan"]').element.value).toBe('pro50x')
+  expect(w.get('[data-testid="refill-automatic-plan"] option[value="pro50x"]').attributes('disabled')).toBeDefined()
+  expect(w.get<HTMLInputElement>('[data-testid="refill-concurrency-pro50x"]').element.value).toBe('85')
+  await w.get('[data-testid="refill-max_unit_price"]').setValue(200)
+  await vi.advanceTimersByTimeAsync(15000); await flushPromises()
+  await w.get('form').trigger('submit'); await flushPromises()
+  expect(save.mock.calls[0]![0]).toMatchObject({ plan: 'pro50x', max_unit_price: 200, plan_import_concurrency: { pro50x: 85 }, plan_quota_thresholds: { pro50x: { min_remaining_5h: 10, min_remaining_7d: 20 } } })
+  expect(manual).not.toHaveBeenCalled()
+  w.unmount()
+ })
  it('requires acknowledgement to unblock an accepted review order and keeps it visible', async () => {
   const data = { ...response(), jobs: [{ ...responseWithJobs(1).jobs[0]!, provider: '558669', status: 'review', supplier_status: 'review', billing_status: 'reserved', finished_at: undefined }] }
   get.mockResolvedValue(data)

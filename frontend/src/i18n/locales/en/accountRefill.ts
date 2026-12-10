@@ -137,7 +137,7 @@ export default {
   "dailyQuantity": "New accounts per batch",
   "dailyNext": "Next daily refill",
   "dailyInvalid": "Choose a valid daily time and a whole quantity from 1 to 100",
-  "dailyHint": "Each task runs independently in Beijing time. Select Pro5x, Pro20x or follow the current plan / rotation. Each task runs once per day and survives edits and restarts. Every-day tasks catch up the latest missed batch; China workday tasks only catch up today's elapsed batch. Daily budgets and saved delivery settings still apply; automation, monitoring, reserve, in-flight and cooldown gates are bypassed. Purchases continue while delivery is paused.",
+  "dailyHint": "Each task runs independently in Beijing time. Select a supplier plan or follow the current plan / rotation. Each task runs once per day and survives edits and restarts. Every-day tasks catch up the latest missed batch; China workday tasks only catch up today's elapsed batch. Daily budgets and saved delivery settings still apply; automation, monitoring, reserve, in-flight and cooldown gates are bypassed. Purchases continue while delivery is paused.",
   "manualUncertain": "The previous {provider} request is awaiting confirmation. Retrying reuses it without a duplicate purchase. Refresh to check progress.",
   "manualAccepted": "Manual refill accepted. See spending and progress.",
   "manualStorageError": "Allow browser session storage to safely save this request before retrying.",

@@ -73,7 +73,7 @@
                 <p v-if="daily.day_mode === 'china_workday'" class="input-hint">{{ t('accountRefill.dailyWorkdayHint') }}</p>
                 <div class="grid gap-3 sm:grid-cols-3">
                   <label><span class="input-label">{{ t('accountRefill.dailyTime') }}</span><input v-model="daily.time" type="time" required class="input" data-testid="refill-daily-time" /></label>
-                  <label><span class="input-label">{{ t('accountRefill.plan') }}</span><select v-model="daily.plan" class="input" data-testid="refill-daily-plan"><option value="">{{ t('accountRefill.dailyFollowPlan') }}</option><option value="pro5x">Pro5x</option><option value="pro20x">Pro20x</option></select></label>
+                  <label><span class="input-label">{{ t('accountRefill.plan') }}</span><select v-model="daily.plan" class="input" data-testid="refill-daily-plan"><option value="">{{ t('accountRefill.dailyFollowPlan') }}</option><option v-for="item in planOptions(form.primary_provider, daily.plan)" :key="item.plan" :value="item.plan" :disabled="!item.enabled">{{ planOptionLabel(item) }}</option></select></label>
                   <label><span class="input-label">{{ t('accountRefill.dailyQuantity') }}</span><input v-model.number="daily.quantity" type="number" min="1" max="100" step="1" required class="input" data-testid="refill-daily-quantity" /></label>
                 </div>
                 <div v-if="dailyStatus(daily.id)" class="space-y-1 text-xs text-gray-500" data-testid="refill-daily-status"><p>{{ t('accountRefill.dailyNext') }}: {{ date(dailyStatus(daily.id)?.next_at) }}</p><p>{{ dailyStatus(daily.id)?.message }}</p></div>
@@ -89,7 +89,7 @@
             </div>
             <div class="grid gap-4 sm:grid-cols-2">
               <label><span class="input-label">{{ t('accountRefill.mode') }}</span><select v-model="form.mode" class="input"><option v-for="mode in ['capacity', 'fixed', 'interval']" :key="mode" :value="mode">{{ t(`accountRefill.${mode}`) }}</option></select></label>
-              <label v-if="!form.rotation_enabled"><span class="input-label">{{ t('accountRefill.plan') }}</span><select v-model="form.plan" class="input"><option value="pro5x">Pro5x</option><option value="pro20x">Pro20x</option></select></label>
+              <label v-if="!form.rotation_enabled"><span class="input-label">{{ t('accountRefill.plan') }}</span><select v-model="form.plan" class="input" data-testid="refill-automatic-plan"><option v-for="item in planOptions(form.primary_provider, form.plan)" :key="item.plan" :value="item.plan" :disabled="!item.enabled">{{ planOptionLabel(item) }}</option></select></label>
             </div>
             <label class="flex items-center gap-2 text-sm"><input v-model="form.rotation_enabled" type="checkbox" data-testid="refill-rotation-enabled" @change="initializeRotation" />{{ t('accountRefill.rotationEnabled') }}</label>
             <div v-if="form.rotation_enabled" class="space-y-3 rounded-lg border border-gray-200 p-4 dark:border-dark-700">
@@ -97,12 +97,12 @@
               <div v-for="(step, index) in form.rotation" :key="index" class="flex flex-wrap items-end gap-3" data-testid="refill-rotation-step">
                 <span class="pb-2 text-sm tabular-nums">{{ index + 1 }}.</span>
                 <label class="min-w-32 flex-1"><span class="input-label">{{ t('accountRefill.rotationProvider') }}</span><select v-model="step.provider" class="input" :data-testid="`refill-rotation-provider-${index}`"><option :value="undefined">{{ t('accountRefill.followPrimary') }}</option><option value="1208">1208</option><option value="muze">Muze</option><option value="558669">558669</option></select></label>
-                <label class="min-w-32 flex-1"><span class="input-label">{{ t('accountRefill.plan') }}</span><select v-model="step.plan" class="input" :data-testid="`refill-rotation-plan-${index}`"><option value="pro20x">Pro20x</option><option value="pro5x">Pro5x</option></select></label>
+                <label class="min-w-32 flex-1"><span class="input-label">{{ t('accountRefill.plan') }}</span><select v-model="step.plan" class="input" :data-testid="`refill-rotation-plan-${index}`"><option v-for="item in planOptions(step.provider || form.primary_provider, step.plan)" :key="item.plan" :value="item.plan" :disabled="!item.enabled">{{ planOptionLabel(item) }}</option></select></label>
                 <label class="w-28"><span class="input-label">{{ t('accountRefill.rotationCount') }}</span><input v-model.number="step.count" class="input" type="number" min="1" max="100" step="1" :data-testid="`refill-rotation-count-${index}`" /></label>
                 <button type="button" class="btn btn-secondary" :disabled="index === 0" :aria-label="t('accountRefill.rotationUp')" @click="moveRotation(index)">↑</button>
                 <button type="button" class="btn btn-secondary" :disabled="form.rotation.length <= 1" @click="form.rotation.splice(index, 1)">{{ t('accountRefill.rotationRemove') }}</button>
               </div>
-              <button type="button" class="btn btn-secondary" data-testid="refill-rotation-add" :disabled="form.rotation.length >= 20" @click="form.rotation.push({ plan: 'pro5x', count: 1 })">{{ t('accountRefill.rotationAdd') }}</button>
+              <button type="button" class="btn btn-secondary" data-testid="refill-rotation-add" :disabled="form.rotation.length >= 20" @click="form.rotation.push({ plan: defaultPlan(form.primary_provider), count: 1 })">{{ t('accountRefill.rotationAdd') }}</button>
               <p class="text-sm font-medium" data-testid="refill-rotation-preview">{{ rotationPreview }} → {{ t('accountRefill.rotationRepeat') }}</p>
               <p v-if="view.config.rotation_enabled" class="text-sm text-gray-500">{{ t('accountRefill.rotationNext') }}: {{ providerLabel(view.next_provider || view.config.primary_provider) }} · {{ view.next_plan }} · {{ t('accountRefill.rotationPosition', { position: view.rotation_cursor + 1 }) }}</p>
             </div>
@@ -115,6 +115,7 @@
               <template v-else>
                 <p>{{ providerLabel(automaticProvider) }} · {{ t('accountRefill.quote') }}: <strong>{{ number(quote?.price) }}</strong> {{ t('accountRefill.points') }}</p>
                 <p v-if="quote" class="mt-2 text-gray-500">{{ t('accountRefill.terms') }}: {{ quote.terms }}</p>
+                <p v-if="quote && !quote.enabled" class="mt-2 text-amber-700">{{ quote.reason || t('accountRefill.planUnavailable') }}</p>
               </template>
             </div>
             <p class="text-sm leading-6 text-gray-500">{{ t(form.mode === 'interval' ? 'accountRefill.intervalHint' : form.mode === 'fixed' ? 'accountRefill.fixedHint' : 'accountRefill.ruleHint') }}</p>
@@ -131,8 +132,8 @@
             <div v-if="form.mode !== 'interval'" class="space-y-3 rounded-lg border border-gray-200 p-4 dark:border-dark-700">
               <p class="text-sm font-medium">{{ t('accountRefill.planQuotaTitle') }}</p>
               <p class="input-hint">{{ t('accountRefill.planQuotaHint') }}</p>
-              <div v-for="plan in ['pro5x', 'pro20x']" :key="plan" class="space-y-3">
-                <label class="flex items-center gap-2 text-sm"><input type="checkbox" :checked="!!form.plan_quota_thresholds?.[plan]" :data-testid="`refill-quota-${plan}-enabled`" @change="togglePlanQuota(plan)" />{{ plan === 'pro5x' ? 'Pro5x' : 'Pro20x' }} · {{ t('accountRefill.planQuotaOverride') }}</label>
+              <div v-for="plan in configuredPlans" :key="plan" class="space-y-3">
+                <label class="flex items-center gap-2 text-sm"><input type="checkbox" :checked="!!form.plan_quota_thresholds?.[plan]" :data-testid="`refill-quota-${plan}-enabled`" @change="togglePlanQuota(plan)" />{{ planLabel(plan) }} · {{ t('accountRefill.planQuotaOverride') }}</label>
                 <div v-if="form.plan_quota_thresholds?.[plan]" class="grid gap-3 sm:grid-cols-2">
                   <label><span class="input-label">{{ t('accountRefill.min_remaining_5h') }}</span><input v-model.number="form.plan_quota_thresholds[plan]!.min_remaining_5h" type="number" min="0" max="100" step="0.1" class="input" :data-testid="`refill-quota-${plan}-5h`" /></label>
                   <label><span class="input-label">{{ t('accountRefill.min_remaining_7d') }}</span><input v-model.number="form.plan_quota_thresholds[plan]!.min_remaining_7d" type="number" min="0" max="100" step="0.1" class="input" :data-testid="`refill-quota-${plan}-7d`" /></label>
@@ -171,7 +172,7 @@
               </label>
               <div v-if="form.delivery.proxy_mode === 'specified'"><span class="input-label">{{ t('accountRefill.proxy_id') }}</span><ProxySelector :model-value="form.delivery.proxy_id" :proxies="manualProxies" :disabled="busy" @update:model-value="form.delivery.proxy_id = $event; if ($event === null) form.delivery.proxy_mode = 'direct'" /><p class="input-hint">{{ t('ovhIPv6.refillSpecifiedHint') }}</p></div>
               <p v-if="form.delivery.proxy_mode === 'ovh_ipv6_backup' || form.delivery.proxy_mode === 'ovh_ipv6_next'" class="input-hint self-center">{{ t('accountRefill.backupPoolHint') }}</p>
-              <label v-for="plan in ['pro5x', 'pro20x']" :key="plan"><span class="input-label">{{ plan === 'pro5x' ? 'Pro5x' : 'Pro20x' }} · {{ t('accountRefill.import_concurrency') }}</span><input v-if="form.plan_import_concurrency" v-model.number="form.plan_import_concurrency[plan]" type="number" min="1" max="10000" step="1" class="input" :data-testid="`refill-concurrency-${plan}`" /></label>
+              <label v-for="plan in configuredPlans" :key="plan"><span class="input-label">{{ planLabel(plan) }} · {{ t('accountRefill.import_concurrency') }}</span><input :value="form.plan_import_concurrency?.[plan] ?? form.import_concurrency" type="number" min="1" max="10000" step="1" class="input" :data-testid="`refill-concurrency-${plan}`" @input="setPlanConcurrency(plan, ($event.target as HTMLInputElement).value)" /></label>
               <label v-for="field in deliveryFields" :key="field.key"><span class="input-label">{{ t(`accountRefill.${field.key}`) }}</span><input v-model.number="form.delivery[field.key]" type="number" min="0" :max="field.max" :step="field.step" class="input" /></label>
               <label><span class="input-label">{{ t('accountRefill.status') }}</span><select v-model="form.delivery.status" class="input"><option value="active">{{ t('accountRefill.active') }}</option><option value="inactive">{{ t('accountRefill.inactive') }}</option></select></label>
               <label><span class="input-label">{{ t('accountRefill.expiry_mode') }}</span><select v-model="form.delivery.expiry_mode" class="input" data-testid="refill-expiry-mode" @change="onExpiryModeChange"><option value="rental">{{ t('accountRefill.rental') }}</option><option value="fixed">{{ t('accountRefill.fixedExpiry') }}</option><option value="health_duration">{{ t('accountRefill.healthDuration') }}</option></select></label>
@@ -270,7 +271,7 @@
               <option v-else-if="!muzeProducts.length" value="">{{ t('accountRefill.muzeCatalogEmpty') }}</option>
               <option v-for="item in muzeProducts" :key="item.product" :value="item.product">{{ item.label || item.product }}</option>
             </template>
-            <template v-else><option value="pro5x">{{ is558669 ? 'Pro100' : 'Pro5x' }}</option><option value="pro20x">{{ is558669 ? 'Pro200' : 'Pro20x' }}</option></template>
+            <template v-else><option v-for="item in planOptions(manualProvider, manualPlan)" :key="item.plan" :value="item.plan" :disabled="!item.enabled">{{ planOptionLabel(item) }}</option></template>
           </select>
         </label>
         <div v-if="isMuze" class="flex flex-wrap items-center gap-3 text-xs">
@@ -282,8 +283,8 @@
           <template v-if="isMuze"><p>{{ t('accountRefill.muzeAvailable') }}: <strong>{{ number(muzeProduct?.available_now) }}</strong> {{ t('accountRefill.muzeUnit') }}</p><p v-if="muzeProduct?.remaining != null && muzeProduct.stock != null" class="mt-1 text-xs">{{ t('accountRefill.muzeStock', { remaining: muzeProduct.remaining, stock: muzeProduct.stock }) }}</p><p v-if="muzeProduct?.blocked_reason || muzeProduct?.expired" class="mt-2 text-amber-700">{{ muzeProduct.blocked_reason || t('accountRefill.expired') }}</p></template>
           <p v-else>{{ t('accountRefill.quote') }}: <strong>{{ number(manualQuote?.price) }}</strong> {{ t('accountRefill.points') }}</p>
           <p v-if="!isMuze && manualQuote" class="mt-2 text-gray-500">{{ t('accountRefill.terms') }}: {{ manualQuote.terms }}</p>
-          <p v-if="is558669 && manualQuote" class="mt-2 text-xs text-gray-500">{{ t('accountRefill.quoteVersion') }}: {{ manualQuote.price_version }}</p>
-          <p v-if="is558669 && manualQuote && !manualQuote.enabled" class="mt-2 text-amber-700">{{ manualQuote.reason || t('accountRefill.planUnavailable') }}</p>
+          <p v-if="!isMuze && manualQuote" class="mt-2 text-xs text-gray-500">{{ t('accountRefill.quoteVersion') }}: {{ manualQuote.price_version }}</p>
+          <p v-if="!isMuze && !manualQuote?.enabled" class="mt-2 text-amber-700">{{ manualQuote?.reason || t('accountRefill.planUnavailable') }}</p>
         </div>
         <div class="rounded-lg border border-gray-200 p-4 text-sm dark:border-dark-700" data-testid="manual-refill-settings">
           <p class="font-medium">{{ t('accountRefill.manualSavedSettings') }}</p>
@@ -403,7 +404,7 @@
         <h4 class="text-sm font-medium">{{ t('accountRefill.evaluation') }}</h4>
         <p class="text-xs text-gray-500">{{ t('accountRefill.evaluationLocalHint') }} {{ t('accountRefill.evaluationUpdated') }}: {{ date(view.evaluation.checked_at) }}</p>
         <p v-if="view.evaluation.error" class="text-sm text-amber-700" role="alert">{{ view.evaluation.error }}</p>
-        <div class="overflow-x-auto" data-testid="refill-evaluation"><table class="w-full text-left text-sm"><thead class="border-b text-xs text-gray-500 dark:border-dark-700"><tr><th class="p-2">{{ t('accountRefill.account') }}</th><th class="p-2">{{ t('accountRefill.status') }}</th><th class="p-2">{{ t('accountRefill.sourceExpiry') }}</th><th class="p-2">{{ t('accountRefill.localExpiry') }}</th><th class="p-2">{{ t('accountRefill.remaining5h') }}</th><th class="p-2">{{ t('accountRefill.remaining7d') }}</th></tr></thead><tbody><tr v-for="account in pagedEvaluation" :key="account.id" class="border-b border-gray-100 dark:border-dark-800"><td class="max-w-48 break-all p-2">#{{ account.id }} {{ account.name }}<div v-if="account.plan" class="text-xs text-gray-500">{{ account.plan === 'pro5x' ? 'Pro5x' : 'Pro20x' }}</div></td><td class="p-2">{{ stateLabel(account.state) }}</td><td class="whitespace-nowrap p-2 text-xs">{{ date(account.source_expires_at) }}<div class="mt-1 text-xs text-gray-500">{{ t(`accountRefill.expirySource_${account.expiry_source || 'local'}`) }}</div></td><td class="whitespace-nowrap p-2 text-xs">{{ date(account.expires_at) }}</td><td class="p-2">{{ account.remaining_5h == null ? t('accountRefill.quotaUnknown') : `${number(account.remaining_5h)}%` }}<div v-if="account.min_remaining_5h != null" class="text-xs text-gray-500">{{ t('accountRefill.quotaThreshold', { percent: number(account.min_remaining_5h) }) }}</div></td><td class="p-2">{{ account.remaining_7d == null ? t('accountRefill.quotaUnknown') : `${number(account.remaining_7d)}%` }}<div v-if="account.min_remaining_7d != null" class="text-xs text-gray-500">{{ t('accountRefill.quotaThreshold', { percent: number(account.min_remaining_7d) }) }}</div></td></tr></tbody></table><p v-if="!view.evaluation.accounts?.length" class="py-4 text-center text-sm text-gray-500">{{ t('accountRefill.noAccounts') }}</p></div>
+        <div class="overflow-x-auto" data-testid="refill-evaluation"><table class="w-full text-left text-sm"><thead class="border-b text-xs text-gray-500 dark:border-dark-700"><tr><th class="p-2">{{ t('accountRefill.account') }}</th><th class="p-2">{{ t('accountRefill.status') }}</th><th class="p-2">{{ t('accountRefill.sourceExpiry') }}</th><th class="p-2">{{ t('accountRefill.localExpiry') }}</th><th class="p-2">{{ t('accountRefill.remaining5h') }}</th><th class="p-2">{{ t('accountRefill.remaining7d') }}</th></tr></thead><tbody><tr v-for="account in pagedEvaluation" :key="account.id" class="border-b border-gray-100 dark:border-dark-800"><td class="max-w-48 break-all p-2">#{{ account.id }} {{ account.name }}<div v-if="account.plan" class="text-xs text-gray-500">{{ planLabel(account.plan) }}</div></td><td class="p-2">{{ stateLabel(account.state) }}</td><td class="whitespace-nowrap p-2 text-xs">{{ date(account.source_expires_at) }}<div class="mt-1 text-xs text-gray-500">{{ t(`accountRefill.expirySource_${account.expiry_source || 'local'}`) }}</div></td><td class="whitespace-nowrap p-2 text-xs">{{ date(account.expires_at) }}</td><td class="p-2">{{ account.remaining_5h == null ? t('accountRefill.quotaUnknown') : `${number(account.remaining_5h)}%` }}<div v-if="account.min_remaining_5h != null" class="text-xs text-gray-500">{{ t('accountRefill.quotaThreshold', { percent: number(account.min_remaining_5h) }) }}</div></td><td class="p-2">{{ account.remaining_7d == null ? t('accountRefill.quotaUnknown') : `${number(account.remaining_7d)}%` }}<div v-if="account.min_remaining_7d != null" class="text-xs text-gray-500">{{ t('accountRefill.quotaThreshold', { percent: number(account.min_remaining_7d) }) }}</div></td></tr></tbody></table><p v-if="!view.evaluation.accounts?.length" class="py-4 text-center text-sm text-gray-500">{{ t('accountRefill.noAccounts') }}</p></div>
         <Pagination v-if="evaluationAccounts.length" v-model:page="evaluationPage" :total="evaluationAccounts.length" :page-size="evaluationPageSize" :show-page-size-selector="false" data-testid="refill-evaluation-pagination" />
       </div>
     </div>
@@ -432,6 +433,7 @@ import Pagination from '@/components/common/Pagination.vue'
 import Toggle from '@/components/common/Toggle.vue'
 import ImportSchedulingThreshold from './ImportSchedulingThreshold.vue'
 import RefillSupplierBalances from './RefillSupplierBalances.vue'
+import { isRefillPlanID, refillCatalogOptions, refillPlanLabel } from './refillPlans'
 import { DEFAULT_SAME_ACCOUNT_RETRY_COUNT, MAX_SAME_ACCOUNT_RETRY_COUNT } from '@/components/account/sameAccountRetry'
 import OpenAIPrivacyControl from '@/components/account/OpenAIPrivacyControl.vue'
 import ProxySelector from '@/components/common/ProxySelector.vue'
@@ -548,7 +550,33 @@ let timer: ReturnType<typeof setInterval> | undefined
 const openAIGroups = computed(() => groups.value.filter(g => g.platform === 'openai' && g.status === 'active'))
 const ruleGroups = computed(() => groups.value.filter(g => g.platform === 'openai'))
 const providerLabel = (value?: string) => value === '558669' ? '558669' : value === 'muze' ? 'Muze' : '1208'
-const rotationPreview = computed(() => form.value?.rotation?.map(step => `${providerLabel(step.provider || form.value?.primary_provider)} · ${step.plan === 'pro20x' ? 'Pro20x' : 'Pro5x'} × ${step.count}`).join(' → '))
+function planOptions(provider?: string, selected = '') {
+  if (!provider || provider === '1208') return refillCatalogOptions(view.value?.catalog, [selected])
+  const options = ['pro5x', 'pro20x'].map(plan => ({ plan, label: provider === '558669' ? (plan === 'pro5x' ? 'Pro100' : 'Pro200') : refillPlanLabel(plan), enabled: true }))
+  if (selected && !options.some(item => item.plan === selected)) options.push({ plan: selected, label: refillPlanLabel(selected), enabled: false })
+  return options
+}
+function planOptionLabel(item: { label: string; enabled: boolean }) {
+  return item.enabled ? item.label : `${item.label} · ${t('accountRefill.planUnavailable')}`
+}
+function planLabel(plan: string) {
+  return refillCatalogOptions(view.value?.catalog).find(item => item.plan === plan)?.label || refillPlanLabel(plan)
+}
+function defaultPlan(provider?: string) {
+  return planOptions(provider).find(item => item.enabled)?.plan || form.value?.plan || 'pro5x'
+}
+const configuredPlans = computed(() => [...new Set([
+  ...refillCatalogOptions(view.value?.catalog).map(item => item.plan),
+  ...refillCatalogOptions(view.value?.supplier_558669?.catalog).map(item => item.plan),
+  ...muzeProducts.value.map(item => item.plan),
+  form.value?.plan || '',
+  ...(form.value?.rotation || []).map(step => step.plan),
+  ...(form.value?.daily_schedules || []).map(schedule => schedule.plan),
+  ...Object.keys(form.value?.plan_import_concurrency || {}),
+  ...Object.keys(form.value?.plan_quota_thresholds || {}),
+  ...(view.value?.evaluation.accounts || []).map(account => account.plan || '')
+])].filter(isRefillPlanID))
+const rotationPreview = computed(() => form.value?.rotation?.map(step => `${providerLabel(step.provider || form.value?.primary_provider)} · ${planLabel(step.plan)} × ${step.count}`).join(' → '))
 const dirty = computed(() => !!form.value && (JSON.stringify(form.value) !== saved.value || token.value !== '' || webhook.value !== '' || qqSecret.value !== '' || mapping.value !== JSON.stringify(form.value.delivery.model_mapping || {}, null, 2)))
 const usageItems = computed(() => {
   const v = view.value
@@ -560,12 +588,12 @@ const automaticProvider = computed(() => form.value?.rotation_enabled
   : form.value?.primary_provider)
 const automaticMuzeProduct = computed(() => preferredMuzeProduct(automaticPlan.value))
 const backupMuzeProduct = computed(() => preferredMuzeProduct('pro20x'))
-const muzePurchaseBlocked = computed(() => (isMuze.value && (muzeDirty.value || catalogBusy.value || !canBuyMuze(muzeProduct.value))) || (is558669.value && (!!supplier558669Token.value || catalog558669Busy.value || !manualQuote.value?.enabled)))
-const quote = computed(() => (automaticProvider.value === '558669' ? view.value?.supplier_558669?.catalog : view.value?.catalog)?.items.find(q => q.service === 'refill' && q.plan === automaticPlan.value && q.enabled))
-const manualQuote = computed(() => (is558669.value ? view.value?.supplier_558669?.catalog : view.value?.catalog)?.items.find(q => q.service === 'refill' && q.plan === manualPlan.value && (is558669.value || q.enabled)))
+const supplierPurchaseBlocked = computed(() => isMuze.value ? (muzeDirty.value || catalogBusy.value || !canBuyMuze(muzeProduct.value)) : (!manualQuote.value?.enabled || (is558669.value && (!!supplier558669Token.value || catalog558669Busy.value))))
+const quote = computed(() => (automaticProvider.value === '558669' ? view.value?.supplier_558669?.catalog : view.value?.catalog)?.items.find(q => q.service === 'refill' && q.plan === automaticPlan.value))
+const manualQuote = computed(() => (is558669.value ? view.value?.supplier_558669?.catalog : view.value?.catalog)?.items.find(q => q.service === 'refill' && q.plan === manualPlan.value))
 const manualGroups = computed(() => view.value?.config.delivery_group_ids.map(id => groups.value.find(g => g.id === id)?.name || `#${id}`).join('、'))
-const manualDisabled = computed(() => busy.value || !view.value || manualStorageFailed.value || (!manualPending.value && (dirty.value || conflict.value || muzePurchaseBlocked.value || !manualTokenConfigured.value || !view.value.config.push_enabled)))
-const manualForceDisabled = computed(() => busy.value || !view.value || manualStorageFailed.value || dirty.value || conflict.value || muzePurchaseBlocked.value || !manualTokenConfigured.value || !view.value.config.push_enabled)
+const manualDisabled = computed(() => busy.value || !view.value || manualStorageFailed.value || (!manualPending.value && (dirty.value || conflict.value || supplierPurchaseBlocked.value || !manualTokenConfigured.value || !view.value.config.push_enabled)))
+const manualForceDisabled = computed(() => busy.value || !view.value || manualStorageFailed.value || dirty.value || conflict.value || supplierPurchaseBlocked.value || !manualTokenConfigured.value || !view.value.config.push_enabled)
 const keyDays = computed(() => { const at = view.value?.key?.expires_at; return at && !at.startsWith('0001') ? (Date.parse(at) - now.value) / 86400000 : null })
 const keyRemaining = computed(() => keyDays.value === null ? '' : keyDays.value <= 0 ? t('accountRefill.expired') : t('accountRefill.keyRemaining', { days: Math.floor(keyDays.value * 10) / 10 }))
 const fixedExpiry = computed({ get: () => form.value?.delivery.fixed_expires_at ? new Date(form.value.delivery.fixed_expires_at * 1000 + 8 * 3600000).toISOString().slice(0, 16) : '', set: v => { if (form.value) form.value.delivery.fixed_expires_at = v ? Math.floor(Date.parse(`${v}:00+08:00`) / 1000) : null } })
@@ -617,7 +645,19 @@ async function download(job: RefillJob) {
   } finally { downloading.value.delete(job.id) }
 }
 const elapsed = (job: RefillJob) => { const seconds = Math.max(0, Math.floor(((job.finished_at ? Date.parse(job.finished_at) : now.value) - Date.parse(job.created_at)) / 1000)); return `${Math.floor(seconds / 60)}m ${seconds % 60}s` }
-function initializeRotation() { if (form.value?.rotation_enabled && !form.value.rotation?.length) form.value.rotation = [{ plan: 'pro20x', count: 1 }, { plan: 'pro5x', count: 2 }] }
+function initializeRotation() {
+  if (!form.value?.rotation_enabled || form.value.rotation?.length) return
+  const options = planOptions(form.value.primary_provider).filter(item => item.enabled)
+  const first = options.find(item => item.plan === 'pro20x')?.plan || options[0]?.plan || form.value.plan
+  const second = options.find(item => item.plan !== first)?.plan
+  form.value.rotation = [{ plan: first, count: 1 }, ...(second ? [{ plan: second, count: 2 }] : [])]
+}
+function setPlanConcurrency(plan: string, value: string) {
+  if (!form.value) return
+  const overrides = form.value.plan_import_concurrency ??= {}
+  if (value === '') delete overrides[plan]
+  else overrides[plan] = Number(value)
+}
 function togglePlanQuota(plan: string) {
   if (!form.value) return
   const thresholds = form.value.plan_quota_thresholds ??= {}
@@ -660,7 +700,6 @@ function accept(data: RefillView, reset: boolean) {
   data.config.notifications.channel ||= 'wecom'
   data.config.notifications.qq_target_type ||= 'group'
   data.config.plan_import_concurrency ??= {}
-  for (const plan of ['pro5x', 'pro20x']) data.config.plan_import_concurrency[plan] ??= data.config.import_concurrency
   if (!reset && data.revision < revision) return
   const previousJobs = view.value?.config.group_id === data.config.group_id
     ? new Map(view.value.jobs.map(job => [job.id, job])) : null
@@ -687,6 +726,8 @@ function accept(data: RefillView, reset: boolean) {
   }
   if (!view.value || view.value.config.group_id !== data.config.group_id) {
     manualPlans.value.muze = ''
+    const options = refillCatalogOptions(data.catalog)
+    manualPlans.value.primary = options.find(item => item.plan === 'pro20x' && item.enabled)?.plan || options.find(item => item.enabled)?.plan || options[0]?.plan || ''
     jobsPage.value = 1
     evaluationPage.value = 1
     confirmedJobs.value = []
@@ -768,7 +809,7 @@ async function save() {
   if (!Number.isInteger(form.value.timeout_retry_minutes) || form.value.timeout_retry_minutes! < 1 || form.value.timeout_retry_minutes! > 1440) {
     return saveError(t('accountRefill.timeoutRetryInvalid'), 'rules')
   }
-  if ((form.value.daily_schedules?.length || 0) > 20 || form.value.daily_schedules?.some(daily => !/^([01]\d|2[0-3]):[0-5]\d$/.test(daily.time) || !Number.isInteger(daily.quantity) || daily.quantity < 1 || daily.quantity > 100 || !['', 'pro5x', 'pro20x'].includes(daily.plan))) {
+  if ((form.value.daily_schedules?.length || 0) > 20 || form.value.daily_schedules?.some(daily => !/^([01]\d|2[0-3]):[0-5]\d$/.test(daily.time) || !Number.isInteger(daily.quantity) || daily.quantity < 1 || daily.quantity > 100 || (daily.plan !== '' && !isRefillPlanID(daily.plan)))) {
     return saveError(t('accountRefill.dailyInvalid'), 'rules')
   }
   let parsed: unknown
@@ -893,7 +934,7 @@ function restoreManualRequests() {
         if (!archived.some((r: { request_id: string }) => r.request_id === request.request_id)) sessionStorage.setItem(archiveKey, JSON.stringify([...archived, request]))
         continue
       }
-      if (!request || typeof request !== 'object' || typeof request.request_id !== 'string' || typeof request.plan !== 'string' || !(request.provider === 'muze' ? /^[a-zA-Z0-9_-]{1,128}$/.test(request.plan) : ['pro5x', 'pro20x'].includes(request.plan)) || !Number.isInteger(request.revision) || (request.group_id != null && (!Number.isInteger(request.group_id) || request.group_id <= 0)) || (request.provider != null && request.provider !== 'muze' && request.provider !== '558669') || (request.force != null && typeof request.force !== 'boolean')) throw new Error('Invalid manual request storage')
+      if (!request || typeof request !== 'object' || typeof request.request_id !== 'string' || typeof request.plan !== 'string' || !(request.provider === 'muze' ? /^[a-zA-Z0-9_-]{1,128}$/.test(request.plan) : request.provider === '558669' ? ['pro5x', 'pro20x'].includes(request.plan) : isRefillPlanID(request.plan)) || !Number.isInteger(request.revision) || (request.group_id != null && (!Number.isInteger(request.group_id) || request.group_id <= 0)) || (request.provider != null && request.provider !== 'muze' && request.provider !== '558669') || (request.force != null && typeof request.force !== 'boolean')) throw new Error('Invalid manual request storage')
       if (!manualRequests.value.some(item => item.request_id === request.request_id)) manualRequests.value.push(request as ManualRefillRequest)
     }
   } catch { manualStorageFailed.value = true; error.value = t('accountRefill.manualStorageError') }
