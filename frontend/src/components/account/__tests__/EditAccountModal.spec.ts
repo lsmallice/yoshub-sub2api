@@ -67,6 +67,68 @@ vi.mock('vue-i18n', async () => {
 import EditAccountModal from '../EditAccountModal.vue'
 import ProxySelector from '@/components/common/ProxySelector.vue'
 
+describe('account IPv6 rotation editing', () => {
+  beforeEach(() => {
+    authIsSimpleMode.value = true
+    updateAccountMock.mockReset().mockResolvedValue(buildOpenAIOAuthParentAccount())
+    checkMixedChannelRiskMock.mockReset().mockResolvedValue({ has_risk: false })
+  })
+
+  it('enables same-pool rotation, validates minutes and restores saved settings', async () => {
+    const account = buildOpenAIOAuthParentAccount()
+    const wrapper = mountModal(account)
+    const toggle = wrapper.get<HTMLInputElement>('[data-testid="account-ipv6-rotation-enabled"]')
+    expect(toggle.element.checked).toBe(false)
+    await toggle.setValue(true)
+    const pool = wrapper.get<HTMLSelectElement>('[data-testid="account-ipv6-rotation-pool"]')
+    expect(pool.element.value).toBe('ovh_ipv6_same_pool')
+    expect(pool.findAll('option').map(option => option.element.value)).toEqual(['ovh_ipv6', 'ovh_ipv6_backup', 'ovh_ipv6_next', 'ovh_ipv6_same_pool'])
+    for (const minutes of [0, 1.5, 10081]) {
+      await wrapper.get('[data-testid="account-ipv6-rotation-interval"]').setValue(minutes)
+      await wrapper.get('form#edit-account-form').trigger('submit.prevent')
+      expect(updateAccountMock).not.toHaveBeenCalled()
+    }
+    await wrapper.get('[data-testid="account-ipv6-rotation-interval"]').setValue(37)
+    await wrapper.get('form#edit-account-form').trigger('submit.prevent')
+    await flushPromises()
+    const saved = updateAccountMock.mock.calls[0]![1].ipv6_rotation
+    expect(saved).toEqual({ enabled: true, interval_minutes: 37, proxy_mode: 'ovh_ipv6_same_pool' })
+    await wrapper.setProps({ account: { ...account, ipv6_rotation: saved } })
+    expect(toggle.element.checked).toBe(true)
+    expect(wrapper.get<HTMLInputElement>('[data-testid="account-ipv6-rotation-interval"]').element.value).toBe('37')
+    expect(account.ipv6_rotation).toBeUndefined()
+    wrapper.unmount()
+  })
+
+  it('omits unchanged policy, preserves rotation during a manual IP change and can disable it', async () => {
+    const config = { enabled: true, interval_minutes: 20, proxy_mode: 'ovh_ipv6_same_pool' }
+    const account = { ...buildOpenAIOAuthParentAccount(), ipv6_rotation: { ...config, source_pool: 'backup' } }
+    const wrapper = mountModal(account, false, true)
+    await wrapper.get('form#edit-account-form').trigger('submit.prevent')
+    await flushPromises()
+    expect(updateAccountMock.mock.calls[0]![1]).not.toHaveProperty('ipv6_rotation')
+    await wrapper.get('.select-trigger').trigger('click')
+    await wrapper.get('[data-proxy-mode="ovh_ipv6"]').trigger('click')
+    await wrapper.get('form#edit-account-form').trigger('submit.prevent')
+    await flushPromises()
+    expect(updateAccountMock.mock.calls.at(-1)![1]).toMatchObject({ proxy_mode: 'ovh_ipv6', ipv6_rotation: config })
+    await wrapper.get('[data-testid="account-ipv6-rotation-enabled"]').setValue(false)
+    await wrapper.get('form#edit-account-form').trigger('submit.prevent')
+    await flushPromises()
+    expect(updateAccountMock.mock.calls.at(-1)![1].ipv6_rotation).toEqual({ ...config, enabled: false })
+    expect(account.ipv6_rotation.enabled).toBe(true)
+    wrapper.unmount()
+  })
+
+  it('hides rotation for API keys and shadow accounts', () => {
+    for (const account of [buildAccount(), buildOpenAISparkShadowAccount()]) {
+      const wrapper = mountModal(account)
+      expect(wrapper.find('[data-testid="account-ipv6-rotation-enabled"]').exists()).toBe(false)
+      wrapper.unmount()
+    }
+  })
+})
+
 const BaseDialogStub = defineComponent({
   name: 'BaseDialog',
   props: {
@@ -660,6 +722,55 @@ describe('EditAccountModal', () => {
     })
   })
 
+  it('edits the Ollama Cloud monthly credit in credits mode', async () => {
+    const account = buildAccount()
+    account.platform = 'ollama_cloud'
+    account.credentials = {
+      api_key: 'sk-ollama',
+      account_mode: 'ollama_credits',
+      api_protocol: 'chat_completions',
+      base_url: 'https://ollama.com/v1',
+      monthly_credit_usd: 60
+    }
+    updateAccountMock.mockReset().mockResolvedValue(account)
+    checkMixedChannelRiskMock.mockReset().mockResolvedValue({ has_risk: false })
+
+    const wrapper = mountModal(account)
+    const input = wrapper.get('[data-testid="edit-ollama-monthly-credit-usd"]')
+    expect((input.element as HTMLInputElement).value).toBe('60')
+    await input.setValue('300')
+    await wrapper.get('form#edit-account-form').trigger('submit.prevent')
+
+    expect(updateAccountMock).toHaveBeenCalledTimes(1)
+    expect(updateAccountMock.mock.calls[0]?.[1]?.credentials).toMatchObject({
+      account_mode: 'ollama_credits',
+      monthly_credit_usd: 300
+    })
+  })
+
+  it('drops the Ollama Cloud monthly credit in legacy mode', async () => {
+    const account = buildAccount()
+    account.platform = 'ollama_cloud'
+    account.credentials = {
+      api_key: 'sk-ollama',
+      account_mode: 'ollama_legacy',
+      api_protocol: 'chat_completions',
+      base_url: 'https://ollama.com/v1',
+      monthly_credit_usd: 60
+    }
+    updateAccountMock.mockReset().mockResolvedValue(account)
+    checkMixedChannelRiskMock.mockReset().mockResolvedValue({ has_risk: false })
+
+    const wrapper = mountModal(account)
+    expect(wrapper.find('[data-testid="edit-ollama-monthly-credit-usd"]').exists()).toBe(false)
+    await wrapper.get('form#edit-account-form').trigger('submit.prevent')
+
+    expect(updateAccountMock).toHaveBeenCalledTimes(1)
+    const credentials = updateAccountMock.mock.calls[0]?.[1]?.credentials
+    expect(credentials).toMatchObject({ account_mode: 'ollama_legacy' })
+    expect('monthly_credit_usd' in credentials).toBe(false)
+  })
+
   it('treats a legacy OpenCode account without account_mode as GO', async () => {
     const account = buildAccount()
     account.platform = 'opencode_go'
@@ -1103,6 +1214,53 @@ describe('EditAccountModal', () => {
     expect(updateAccountMock.mock.calls[0]?.[1]?.extra?.openai_responses_flatten_namespaces).toBe(
       true
     )
+  })
+
+  it('loads the Codex request compression toggle and writes false when it is cleared', async () => {
+    const account = buildAccount()
+    account.type = 'oauth'
+    account.extra = { codex_request_compression: true }
+    updateAccountMock.mockReset()
+    checkMixedChannelRiskMock.mockReset()
+    checkMixedChannelRiskMock.mockResolvedValue({ has_risk: false })
+    updateAccountMock.mockResolvedValue(account)
+
+    const wrapper = mountModal(account)
+    const toggle = wrapper.get('[data-testid="edit-codex-request-compression-toggle"]')
+    expect(toggle.attributes('aria-checked')).toBe('true')
+
+    await toggle.trigger('click')
+    await wrapper.get('form#edit-account-form').trigger('submit.prevent')
+
+    expect(updateAccountMock).toHaveBeenCalledTimes(1)
+    expect(updateAccountMock.mock.calls[0]?.[1]?.extra?.codex_request_compression).toBe(false)
+  })
+
+  it('submits the Codex request compression toggle when switched on', async () => {
+    const account = buildAccount()
+    account.type = 'oauth'
+    updateAccountMock.mockReset()
+    checkMixedChannelRiskMock.mockReset()
+    checkMixedChannelRiskMock.mockResolvedValue({ has_risk: false })
+    updateAccountMock.mockResolvedValue(account)
+
+    const wrapper = mountModal(account)
+    const toggle = wrapper.get('[data-testid="edit-codex-request-compression-toggle"]')
+    expect(toggle.attributes('aria-checked')).toBe('false')
+
+    await toggle.trigger('click')
+    await wrapper.get('form#edit-account-form').trigger('submit.prevent')
+
+    expect(updateAccountMock).toHaveBeenCalledTimes(1)
+    expect(updateAccountMock.mock.calls[0]?.[1]?.extra?.codex_request_compression).toBe(true)
+  })
+
+  it('omits the Codex request compression toggle for OpenAI API key accounts', async () => {
+    const account = buildAccount()
+    account.type = 'apikey'
+    const wrapper = mountModal(account)
+
+    expect(wrapper.find('[data-testid="edit-codex-request-compression-toggle"]').exists()).toBe(false)
   })
 
   it('writes the upstream request id header into extra only when it changes', async () => {
@@ -2379,6 +2537,94 @@ describe('account proxy ownership and privacy preference', () => {
     expect(payload).not.toHaveProperty('proxy_id')
     expect(payload).not.toHaveProperty('proxy_mode')
     expect(payload).not.toHaveProperty('privacy_enabled')
+    wrapper.unmount()
+  })
+})
+
+describe('EditAccountModal ollama_cloud regressions', () => {
+  beforeEach(() => {
+    resetPlatformCatalog()
+    authIsSimpleMode.value = true
+    updateAccountMock.mockReset()
+    checkMixedChannelRiskMock.mockReset().mockResolvedValue({ has_risk: false })
+  })
+
+  it('defaults missing api_protocol to adaptive and loads extra.allowed_models whitelist', async () => {
+    const account = {
+      ...buildAccount(),
+      platform: 'ollama_cloud',
+      type: 'apikey',
+      credentials: {
+        api_key: 'sk-ollama',
+        account_mode: 'ollama_legacy'
+      },
+      extra: {
+        allowed_models: ['qwen3.5:397b', 'gpt-oss:120b']
+      }
+    } as any
+    updateAccountMock.mockResolvedValue(account)
+    const wrapper = mountModal(account)
+
+    expect(wrapper.get('[data-testid="model-whitelist-value"]').text()).toBe('qwen3.5:397b,gpt-oss:120b')
+
+    await wrapper.get('form#edit-account-form').trigger('submit.prevent')
+    expect(updateAccountMock).toHaveBeenCalledTimes(1)
+    const payload = updateAccountMock.mock.calls[0]?.[1]
+    const submitted = payload?.credentials
+    expect(submitted).toMatchObject({
+      account_mode: 'ollama_legacy',
+      api_protocol: 'adaptive',
+      base_url: 'https://ollama.com/v1',
+      model_mapping: {
+        'qwen3.5:397b': 'qwen3.5:397b',
+        'gpt-oss:120b': 'gpt-oss:120b'
+      },
+      api_base_urls: {
+        chat_completions: 'https://ollama.com/v1',
+        responses: 'https://ollama.com/v1',
+        anthropic: 'https://ollama.com'
+      }
+    })
+    expect(payload?.extra?.allowed_models).toBeUndefined()
+    wrapper.unmount()
+  })
+
+  it('preserves custom base_url in chat_completions protocol and clears threshold override when switching to credits', async () => {
+    const account = {
+      ...buildAccount(),
+      platform: 'ollama_cloud',
+      type: 'apikey',
+      credentials: {
+        api_key: 'sk-ollama',
+        account_mode: 'ollama_legacy',
+        api_protocol: 'chat_completions',
+        base_url: 'https://ollama-relay.internal/v1',
+        account_scheduling_threshold: 85,
+        model_mapping: { 'qwen3.5:397b': 'qwen3.5:397b' }
+      },
+      extra: {}
+    } as any
+    updateAccountMock.mockResolvedValue(account)
+    const wrapper = mountModal(account)
+
+    const creditsBtn = wrapper
+      .get('[data-testid="edit-generic-account-mode"]')
+      .findAll('button')
+      .find((btn) => btn.text().includes('admin.accounts.ollamaCloud.accountMode.credits'))
+    expect(creditsBtn).toBeDefined()
+    await creditsBtn!.trigger('click')
+    await flushPromises()
+
+    await wrapper.get('form#edit-account-form').trigger('submit.prevent')
+    expect(updateAccountMock).toHaveBeenCalledTimes(1)
+    const submitted = updateAccountMock.mock.calls[0]?.[1]?.credentials
+    expect(submitted).toMatchObject({
+      account_mode: 'ollama_credits',
+      api_protocol: 'chat_completions',
+      base_url: 'https://ollama-relay.internal/v1',
+      monthly_credit_usd: 60,
+      account_scheduling_threshold: null
+    })
     wrapper.unmount()
   })
 })

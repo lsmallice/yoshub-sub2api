@@ -1300,7 +1300,7 @@ func TestOpenAIGatewayServiceRecordUsage_Gpt54LongContextBillingEnabledPerAccoun
 	require.True(t, usageRepo.lastLog.LongContextBillingApplied)
 }
 
-func TestOpenAIGatewayServiceRecordUsage_GroupOrAccountLongContextAllows(t *testing.T) {
+func TestOpenAIGatewayServiceRecordUsage_GroupControlsCustomerLongContext(t *testing.T) {
 	tokens := OpenAIUsage{InputTokens: 300000, OutputTokens: 2000}
 	baseInput := 300000 * 2.5e-6
 	baseOutput := 2000 * 15e-6
@@ -1335,9 +1335,9 @@ func TestOpenAIGatewayServiceRecordUsage_GroupOrAccountLongContextAllows(t *test
 			},
 		})
 		require.NoError(t, err)
-		require.True(t, usageRepo.lastLog.LongContextBillingApplied)
-		require.InDelta(t, baseInput*2, usageRepo.lastLog.InputCost, 1e-10)
-		require.InDelta(t, baseOutput*1.5, usageRepo.lastLog.OutputCost, 1e-10)
+		require.False(t, usageRepo.lastLog.LongContextBillingApplied)
+		require.InDelta(t, baseInput, usageRepo.lastLog.InputCost, 1e-10)
+		require.InDelta(t, baseOutput, usageRepo.lastLog.OutputCost, 1e-10)
 	})
 
 	t.Run("group on account on", func(t *testing.T) {
@@ -1463,7 +1463,13 @@ func TestOpenAIGatewayServiceRecordUsage_SparkShadowUsesCurrentParentBillingSett
 
 			require.NoError(t, err)
 			require.Equal(t, 1, accountRepo.calls)
-			require.Equal(t, tt.parentEnabled, usageRepo.lastLog.LongContextBillingApplied)
+			require.False(t, usageRepo.lastLog.LongContextBillingApplied)
+			require.NotNil(t, usageRepo.lastLog.AccountStatsCost)
+			wantUpstream := 300000*2.5e-6 + 2000*15e-6
+			if tt.parentEnabled {
+				wantUpstream = 300000*2.5e-6*2 + 2000*15e-6*1.5
+			}
+			require.InDelta(t, wantUpstream, *usageRepo.lastLog.AccountStatsCost, 1e-12)
 		})
 	}
 }
@@ -3205,15 +3211,12 @@ func TestOpenAIGatewayServiceRecordUsage_FreeOpenAIFastChargesStandard(t *testin
 			require.NoError(t, err)
 			require.NotNil(t, usageRepo.lastLog)
 			require.NotNil(t, usageRepo.lastLog.ServiceTier)
-			require.Equal(t, serviceTier, *usageRepo.lastLog.ServiceTier)
+			require.Equal(t, "default", *usageRepo.lastLog.ServiceTier)
+			require.Equal(t, serviceTier, *usageRepo.lastLog.UpstreamServiceTier)
 			require.InDelta(t, 0.5, usageRepo.lastLog.RateMultiplier, 1e-12)
 
 			standardTotal := float64(tokens.InputTokens)*inputPrice + float64(tokens.OutputTokens)*outputPrice
-			if serviceTier == "priority" {
-				require.InDelta(t, standardTotal*fastMultiplier, usageRepo.lastLog.TotalCost, 1e-10)
-			} else {
-				require.Greater(t, usageRepo.lastLog.TotalCost, standardTotal)
-			}
+			require.InDelta(t, standardTotal, usageRepo.lastLog.TotalCost, 1e-10)
 			require.InDelta(t, standardTotal*0.5, usageRepo.lastLog.ActualCost, 1e-10)
 		})
 	}
@@ -3259,7 +3262,8 @@ func TestOpenAIGatewayServiceRecordUsage_FreeOpenAIFastMissingPricingRecordsZero
 	require.Equal(t, 1200, usageRepo.lastLog.InputTokens)
 	require.Equal(t, 300, usageRepo.lastLog.OutputTokens)
 	require.NotNil(t, usageRepo.lastLog.ServiceTier)
-	require.Equal(t, "priority", *usageRepo.lastLog.ServiceTier)
+	require.Equal(t, "default", *usageRepo.lastLog.ServiceTier)
+	require.Equal(t, "priority", *usageRepo.lastLog.UpstreamServiceTier)
 	require.Zero(t, usageRepo.lastLog.TotalCost)
 	require.Zero(t, usageRepo.lastLog.ActualCost)
 }
@@ -3267,12 +3271,12 @@ func TestOpenAIGatewayServiceRecordUsage_FreeOpenAIFastMissingPricingRecordsZero
 func TestGroupBillsOpenAIFastAtStandardRequiresOpenAIAccount(t *testing.T) {
 	apiKey := &APIKey{Group: &Group{Platform: PlatformComposite, FreeOpenAIFast: true}}
 
-	require.True(t, billsOpenAIFastAtStandard(
+	require.True(t, testBillsOpenAIFastAtStandard(
 		apiKey,
 		&Account{Platform: PlatformOpenAI, Type: AccountTypeOAuth},
 		"priority",
 	))
-	require.False(t, billsOpenAIFastAtStandard(
+	require.False(t, testBillsOpenAIFastAtStandard(
 		apiKey,
 		&Account{Platform: PlatformGrok, Type: AccountTypeAPIKey},
 		"priority",
@@ -3283,7 +3287,7 @@ func TestGroupBillsOpenAIFastAtStandardRequiresOpenAIAccount(t *testing.T) {
 func TestGroupBillsOpenAIFastAtStandardIncludesUltrafast(t *testing.T) {
 	apiKey := &APIKey{Group: &Group{Platform: PlatformOpenAI, FreeOpenAIFast: true, ForceOpenAIUltrafast: true}}
 
-	require.True(t, billsOpenAIFastAtStandard(
+	require.True(t, testBillsOpenAIFastAtStandard(
 		apiKey,
 		&Account{Platform: PlatformOpenAI, Type: AccountTypeOAuth},
 		OpenAIFastTierUltrafast,

@@ -1,6 +1,7 @@
 import { apiClient } from '../client'
+import type { AccountIPv6RotationConfig } from '@/types'
 
-export type RefillProvider = '1208' | 'muze' | '558669'
+export type RefillProvider = '1208' | 'muze' | '558669' | 'fendudu'
 export interface RefillCatalog {
   available: number
   reserved?: number
@@ -15,6 +16,7 @@ export interface Supplier558669View {
 }
 
 export interface RefillDeliveryConfig {
+  ipv6_rotation?: AccountIPv6RotationConfig
   ws_mode: string
   proxy_mode: string
   proxy_id: number | null
@@ -30,15 +32,17 @@ export interface RefillDeliveryConfig {
   same_account_retry_count?: number | null
   privacy_enabled?: boolean
   openai_responses_flatten_namespaces?: boolean | null
+  codex_request_compression?: boolean | null
   expiry_mode: string
   fixed_expires_at: number | null
   health_duration_minutes?: number
   model_mapping: Record<string, string>
 }
 export interface RefillConfig {
+  emergency_concurrency?: { enabled: boolean; limit: number }
   primary_provider?: RefillProvider
   supplier_558669?: { max_unit_price: number; daily_max_points: number } | null
-  muze_fallback?: { provider?: '' | RefillProvider; enabled: boolean; failure_threshold: number; timeout_minutes: number } | null
+  muze_fallback?: { provider?: '' | RefillProvider; plan?: string; enabled: boolean; failure_threshold: number; timeout_minutes: number } | null
   daily_schedule?: { enabled: boolean; time: string; quantity: number; plan?: string; day_mode?: '' | 'china_workday' }
   daily_schedules?: { id: string; enabled: boolean; time: string; quantity: number; plan: string; day_mode?: '' | 'china_workday' }[] | null
 	rotation_enabled: boolean
@@ -81,6 +85,7 @@ export interface RefillConfig {
   delivery: RefillDeliveryConfig
 }
 export interface RefillJob {
+  fendudu_version?: number
   provider?: 'muze' | 'fendudu' | '558669'
   entitlement_status?: string
   delivery_version?: number
@@ -120,7 +125,8 @@ export interface RefillJob {
   next_attempt_at: string
 }
 export interface ManualRefillRequest {
-  provider?: 'muze' | '558669'
+  fendudu_version?: number
+  provider?: 'muze' | '558669' | 'fendudu'
 	force?: boolean
 	group_id?: number
   request_id: string
@@ -150,7 +156,22 @@ export interface MuzeCatalog {
   products: MuzeProduct[] | null
   checked_at: string | null
 }
+export interface FenduduProduct {
+  product: string
+  label: string
+  available_now: number
+  blocked_reason: string
+  expired: boolean
+}
+export interface FenduduCatalog {
+  token_configured: boolean
+  connection_id: string
+  products: FenduduProduct[] | null
+  checked_at: string | null
+}
 export interface RefillView {
+  fendudu?: FenduduCatalog
+  emergency_since?: string | null
   supplier_558669?: Supplier558669View
   muze_fallback_status?: { consecutive_failures: number; last_at: string | null; message: string }
   workday_calendar?: { years: number[]; synced_at: string; checked_at: string; message: string }
@@ -204,6 +225,15 @@ export const accountRefillAPI = {
   },
   async setImportThreshold(percent: number) {
     return (await apiClient.put<{ percent: number }>('/admin/accounts/refill/import-threshold', { percent })).data.percent
+  },
+  async fenduduProducts(groupID: number) {
+    return (await apiClient.get<FenduduCatalog>('/admin/accounts/refill/fendudu/products', { params: { group_id: groupID }, timeout: 40000 })).data
+  },
+  async configureFendudu(groupID: number, api_token: string, connection_id: string, revision: number) {
+    return (await apiClient.put<RefillView>('/admin/accounts/refill/fendudu', { api_token, connection_id, revision }, { params: { group_id: groupID }, timeout: 70000 })).data
+  },
+  async reconcileFendudu(id: string, groupID: number, supplier_id: string) {
+    return (await apiClient.post<RefillView>(`/admin/accounts/refill/jobs/${encodeURIComponent(id)}/fendudu-reconcile`, { supplier_id }, { params: { group_id: groupID }, timeout: 40000 })).data
   },
   async muzeProducts(groupID: number) {
     return (await apiClient.get<MuzeCatalog>('/admin/accounts/refill/muze/products', { params: { group_id: groupID }, timeout: 40000 })).data

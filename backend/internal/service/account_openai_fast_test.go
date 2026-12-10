@@ -92,7 +92,7 @@ func TestAccountForceFastScopeAndControlFrames(t *testing.T) {
 		{Platform: PlatformOpenAI, Extra: map[string]any{OpenAIForceFastExtraKey: "true"}},
 		{Platform: PlatformAnthropic, Extra: map[string]any{OpenAIForceFastExtraKey: true}}} {
 		require.False(t, account.IsOpenAIForceFastEnabled())
-		require.False(t, billsOpenAIFastAtStandard(nil, account, "priority"))
+		require.False(t, testBillsOpenAIFastAtStandard(nil, account, "priority"))
 	}
 	account := &Account{Platform: PlatformOpenAI, Extra: map[string]any{OpenAIForceFastExtraKey: true}}
 	for _, frame := range []string{`{"type":"response.cancel"}`, `{"type":"session.update"}`, `{"type":"conversation.item.create"}`, `invalid json`} {
@@ -102,7 +102,7 @@ func TestAccountForceFastScopeAndControlFrames(t *testing.T) {
 		require.Equal(t, frame, string(got))
 	}
 	for _, tier := range []string{"", "default", "flex"} {
-		require.False(t, billsOpenAIFastAtStandard(nil, account, tier))
+		require.False(t, testBillsOpenAIFastAtStandard(nil, account, tier))
 	}
 }
 
@@ -135,6 +135,7 @@ func TestAccountForceFastForwardResponses(t *testing.T) {
 				require.Equal(t, want, gjson.GetBytes(upstream.lastBody, "service_tier").String())
 				require.NotNil(t, result.ServiceTier)
 				require.Equal(t, want, *result.ServiceTier)
+				require.Equal(t, "flex", *result.RequestedServiceTier)
 			})
 		}
 	}
@@ -178,6 +179,8 @@ func TestAccountForceFastChatAndMessagesForwarding(t *testing.T) {
 				require.Equal(t, "priority", gjson.GetBytes(upstream.lastBody, "service_tier").String())
 				require.NotNil(t, result.ServiceTier)
 				require.Equal(t, "priority", *result.ServiceTier)
+				require.NotNil(t, result.RequestedServiceTier)
+				require.Empty(t, *result.RequestedServiceTier)
 			})
 		}
 	}
@@ -221,8 +224,11 @@ func TestAccountForceFastRecordUsageChargesStandard(t *testing.T) {
 				}
 				require.NotNil(t, usageRepo.lastLog)
 				require.InDelta(t, want, usageRepo.lastLog.ActualCost, 1e-10)
-				require.InDelta(t, (100*inputPrice+50*outputPrice)*fastMultiplier, usageRepo.lastLog.TotalCost, 1e-10)
-				require.Equal(t, "priority", *usageRepo.lastLog.ServiceTier)
+				require.InDelta(t, want/0.5, usageRepo.lastLog.TotalCost, 1e-10)
+				require.Equal(t, "priority", *usageRepo.lastLog.UpstreamServiceTier)
+				if enabled {
+					require.Empty(t, optionalStringValue(usageRepo.lastLog.ServiceTier))
+				}
 				require.InDelta(t, want, quota.lastAmount, 1e-10)
 				if subscription {
 					require.InDelta(t, want, subRepo.amount, 1e-10)
@@ -276,7 +282,7 @@ func TestAccountForceFastShadowBillingUsesScheduledAccount(t *testing.T) {
 				}
 				require.InDelta(t, want, userRepo.lastAmount, 1e-10)
 				require.InDelta(t, want, usageRepo.lastLog.ActualCost, 1e-10)
-				require.InDelta(t, 0.6, usageRepo.lastLog.TotalCost, 1e-10)
+				require.InDelta(t, want/0.5, usageRepo.lastLog.TotalCost, 1e-10)
 				require.Equal(t, shadow.ID, usageRepo.lastLog.AccountID)
 			})
 		}

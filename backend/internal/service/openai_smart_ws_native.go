@@ -46,7 +46,7 @@ func writeSmartWSNativeUncertain(c *gin.Context, conn *coderws.Conn, err error) 
 	if err == nil || c == nil || conn == nil || !smartWSOutcomeUncertain(c) || SmartWSFailureDelivered(c) {
 		return err
 	}
-	payload, _ := json.Marshal(gin.H{"type": "error", "error": gin.H{
+	payload, _ := json.Marshal(gin.H{"type": "error", "status": http.StatusInternalServerError, "error": gin.H{
 		"type": "upstream_error", "code": smartWSUncertainCode, "message": smartWSUncertainMessage,
 	}})
 	// An internal relay cancellation must not cancel this final notification.
@@ -55,6 +55,7 @@ func writeSmartWSNativeUncertain(c *gin.Context, conn *coderws.Conn, err error) 
 	if conn.Write(writeCtx, coderws.MessageText, payload) == nil {
 		c.Set(smartWSFailureDeliveredKey, true)
 		markOpenAIWSClientVisibleFailure(c, "error", payload)
+		setOpsUpstreamError(c, http.StatusInternalServerError, smartWSUncertainDiagnostic, "")
 	}
 	var closeErr *OpenAIWSClientCloseError
 	if errors.As(err, &closeErr) {

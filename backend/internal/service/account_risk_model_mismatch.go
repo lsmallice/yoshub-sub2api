@@ -24,6 +24,9 @@ func riskModelMismatchEnabled(c AccountRiskConfig) bool {
 }
 
 func riskEventNotificationEnabled(c AccountRiskConfig, event AccountRiskEvent) bool {
+	if event.Kind == accountRiskProbeCapacity && !c.CapacityEnabled {
+		return false
+	}
 	if !riskNotificationTypeEnabled(c, event) {
 		return false
 	}
@@ -36,7 +39,7 @@ func riskEventNotificationEnabled(c AccountRiskConfig, event AccountRiskEvent) b
 	if event.Action == "notify_only" {
 		switch event.Kind {
 		case accountRiskProbeCapacity:
-			return c.Enabled && c.CapacityNotifyOnly
+			return c.Enabled && c.CapacityEnabled && c.CapacityNotifyOnly
 		case accountRiskProbeSingle, accountRiskProbeAll:
 			return c.Enabled && c.ProbeEnabled && c.ProbeNotifyOnly
 		}
@@ -61,6 +64,9 @@ func (s *AccountRiskService) HandleModelMismatch(ctx context.Context, groupID in
 	recorded := false
 	err := s.store.Update(ctx, func(state *AccountRiskState, stop AccountRiskScheduling) error {
 		stop = s.fallbackBeforeRiskStop(ctx, state, stop, now)
+		if IsAccountRiskAPIFallback(state, account) {
+			return nil
+		}
 		r := state.Rules[groupID]
 		if r == nil || !riskModelMismatchEnabled(r.Config) {
 			return nil

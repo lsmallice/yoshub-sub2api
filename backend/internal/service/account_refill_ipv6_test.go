@@ -13,11 +13,15 @@ import (
 
 type refillIPv6Proxies struct {
 	ovhRefillProxies
+	backup *ovhipv6.Status
 	status ovhipv6.Status
 	err    error
 }
 
-func (p *refillIPv6Proxies) GetOVHIPv6(context.Context) (*ovhipv6.Status, error) {
+func (p *refillIPv6Proxies) GetOVHIPv6ForAllocation(ctx context.Context) (*ovhipv6.Status, error) {
+	if p.backup != nil && ovhipv6.SelectedPool(ctx) == ovhipv6.Backup {
+		return p.backup, p.err
+	}
 	return &p.status, p.err
 }
 func (p *refillIPv6Proxies) SetOVHIPv6(context.Context, bool) (*ovhipv6.Status, error) {
@@ -70,7 +74,7 @@ func TestOVHIPv6RefillSaveWithStandbyDisabled(t *testing.T) {
 	for _, mode := range []string{"ovh_ipv6_backup", "ovh_ipv6_next"} {
 		t.Run(mode, func(t *testing.T) {
 			s, _, provider, accounts := refillHarness(t)
-			s.proxies = &refillIPv6Proxies{status: ovhipv6.Status{Configured: true, Available: true}}
+			s.proxies = &refillIPv6Proxies{status: ovhipv6.Status{Configured: true, Available: true}, backup: &ovhipv6.Status{}}
 			ctx := context.Background()
 			before, err := s.View(ctx)
 			require.NoError(t, err)
@@ -82,8 +86,7 @@ func TestOVHIPv6RefillSaveWithStandbyDisabled(t *testing.T) {
 			require.NoError(t, err)
 			require.Equal(t, mode, after.Config.Delivery.ProxyMode)
 			require.Equal(t, before.Revision+1, after.Revision)
-			require.Contains(t, after.Message, "备用池自动分配已关闭")
-			require.Empty(t, provider.submitted)
+			require.Len(t, provider.submitted, 1)
 			require.Zero(t, accounts.creates)
 		})
 	}

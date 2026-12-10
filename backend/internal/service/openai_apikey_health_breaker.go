@@ -54,6 +54,9 @@ func classifyOpenAIAPIKeyHealthFailure(err error) (int, []byte, bool) {
 }
 
 func (s *RateLimitService) ObserveOpenAIAPIKeyHealthFailure(ctx context.Context, account *Account, upstreamErr error) bool {
+	if s.apiFallbackExempt(ctx, account) {
+		return false
+	}
 	if s == nil || s.openAIAPIKeyHealth == nil || s.settingService == nil || s.accountRepo == nil || !isOpenAIAPIKeyHealthBreakerAccount(account) {
 		return false
 	}

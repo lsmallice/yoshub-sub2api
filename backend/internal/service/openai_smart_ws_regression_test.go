@@ -151,12 +151,12 @@ func TestSmartWS_FirstFailedEventRetainsUsageAndError(t *testing.T) {
 	}
 }
 
-func TestSmartWS_HTTPFallbackBusinessErrorDoesNotReplay(t *testing.T) {
+func TestSmartWS_HTTPFallbackMessageCiphertextDoesNotReplay(t *testing.T) {
 	s, a, transport := forcedWSService(t, func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(426) })
 	payload := `{"error":{"code":"invalid_encrypted_content","message":"do not rewrite or resend"}}`
 	transport.responses = []*http.Response{{StatusCode: 400, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(payload))}}
 	c, rec := forcedWSContext(t, "/v1/responses", 1, "fallback-error")
-	_, err := s.Forward(c.Request.Context(), c, a, []byte(`{"model":"gpt-5.1","stream":true,"input":[{"type":"reasoning","encrypted_content":"keep-me"}]}`))
+	_, err := s.Forward(c.Request.Context(), c, a, []byte(`{"model":"gpt-5.1","stream":true,"input":[{"type":"message","role":"assistant","encrypted_content":"keep-me"}]}`))
 	require.Error(t, err)
 	require.Equal(t, 1, transport.callCount)
 	require.Equal(t, "invalid_encrypted_content", gjson.Get(rec.Body.String(), "error.code").String())
@@ -353,8 +353,9 @@ func TestSmartWSHTTPPreOutputDisconnectRecovery(t *testing.T) {
 }
 
 func TestSmartWSPartialDisconnectReportsUncertainOnce(t *testing.T) {
-	for _, chat := range []bool{false, true} {
-		t.Run(fmt.Sprintf("chat=%v", chat), func(t *testing.T) {
+	for _, tc := range []struct{ chat, stream bool }{{false, false}, {false, true}, {true, false}, {true, true}} {
+		t.Run(fmt.Sprintf("chat=%v/stream=%v", tc.chat, tc.stream), func(t *testing.T) {
+			chat := tc.chat
 			var received atomic.Int32
 			s, account, httpUpstream := forcedWSService(t, func(w http.ResponseWriter, r *http.Request) {
 				conn, err := forcedWSUpgrader.Upgrade(w, r, nil)
@@ -384,14 +385,35 @@ func TestSmartWSPartialDisconnectReportsUncertainOnce(t *testing.T) {
 			c, rec := forcedWSContext(t, path, 1, "partial-disconnect")
 			var err error
 			if chat {
-				_, err = s.ForwardAsChatCompletions(c.Request.Context(), c, account, []byte(`{"model":"gpt-5.1","stream":true,"messages":[{"role":"user","content":"hello"}]}`), "", "")
+				_, err = s.ForwardAsChatCompletions(c.Request.Context(), c, account, []byte(fmt.Sprintf(`{"model":"gpt-5.1","stream":%t,"messages":[{"role":"user","content":"hello"}]}`, tc.stream)), "", "")
 			} else {
-				_, err = s.Forward(c.Request.Context(), c, account, []byte(`{"model":"gpt-5.1","stream":true,"input":"hello"}`))
+				_, err = s.Forward(c.Request.Context(), c, account, []byte(fmt.Sprintf(`{"model":"gpt-5.1","stream":%t,"input":"hello"}`, tc.stream)))
 			}
 			require.Error(t, err)
 			require.EqualValues(t, 1, received.Load())
 			require.Zero(t, httpUpstream.callCount)
-			require.Contains(t, rec.Body.String(), "partial answer")
+			var publicError gjson.Result
+			if tc.stream {
+				require.Equal(t, http.StatusOK, rec.Code, "committed SSE headers cannot change")
+				require.Contains(t, rec.Body.String(), "partial answer")
+				for line := range strings.SplitSeq(rec.Body.String(), "\n") {
+					data, ok := strings.CutPrefix(line, "data: ")
+					if ok && strings.Contains(data, smartWSUncertainCode) {
+						publicError = gjson.Parse(data)
+						if chat {
+							publicError = publicError.Get("error")
+						}
+					}
+				}
+			} else {
+				require.Equal(t, http.StatusInternalServerError, rec.Code)
+				publicError = gjson.Get(rec.Body.String(), "error")
+			}
+			require.Equal(t, "upstream error: do request failed", publicError.Get("message").String())
+			require.EqualValues(t, 500, publicError.Get("status_code").Int())
+			require.Equal(t, smartWSUncertainDiagnostic, c.GetString(OpsUpstreamErrorMessageKey))
+			require.Equal(t, 500, c.GetInt(OpsUpstreamStatusCodeKey))
+			require.True(t, gjson.Get(c.GetString(OpsUpstreamErrorDetailKey), "replay_unsafe").Bool())
 			require.Equal(t, 1, strings.Count(rec.Body.String(), smartWSUncertainCode))
 			require.NotContains(t, rec.Body.String(), "[DONE]")
 			require.NotContains(t, rec.Body.String(), "response.completed")
@@ -400,7 +422,7 @@ func TestSmartWSPartialDisconnectReportsUncertainOnce(t *testing.T) {
 	}
 }
 
-func TestSmartWS_EncryptedReasoningErrorPreservedWithoutResend(t *testing.T) {
+func TestSmartWS_EncryptedReasoningErrorRecoversOnce(t *testing.T) {
 	requests := make(chan []byte, 2)
 	var calls atomic.Int32
 	s, a, _ := forcedWSService(t, func(w http.ResponseWriter, r *http.Request) {
@@ -422,13 +444,18 @@ func TestSmartWS_EncryptedReasoningErrorPreservedWithoutResend(t *testing.T) {
 		_, _, _ = conn.ReadMessage()
 	})
 	c, rec := forcedWSContext(t, "/v1/responses", 1, "audit-reasoning")
-	_, err := s.Forward(c.Request.Context(), c, a, []byte(`{"model":"gpt-5.1","stream":true,"input":[{"type":"reasoning","encrypted_content":"audit-opaque"},{"type":"message","role":"user","content":"hello"}]}`))
-	require.Error(t, err)
-	require.EqualValues(t, 1, calls.Load())
+	result, err := s.Forward(c.Request.Context(), c, a, []byte(`{"model":"gpt-5.1","stream":true,"input":[{"type":"reasoning","encrypted_content":"audit-opaque"},{"type":"message","role":"user","content":"hello"}]}`))
+	require.NoError(t, err)
+	require.EqualValues(t, 2, calls.Load())
 	first := <-requests
 	require.Contains(t, string(first), "audit-opaque")
-	require.Equal(t, 400, rec.Code)
-	require.Contains(t, rec.Body.String(), "invalid_encrypted_content")
+	requireEncryptedWireInput(t, <-requests, `[{"type":"message","role":"user","content":"hello"}]`)
+	require.Equal(t, 200, rec.Code)
+	require.NotContains(t, rec.Body.String(), "invalid_encrypted_content")
+	require.Contains(t, rec.Body.String(), "response.completed")
+	require.Equal(t, 12, result.Usage.InputTokens)
+	require.Equal(t, 7, result.Usage.OutputTokens)
+	require.False(t, SmartWSFailureDelivered(c))
 }
 
 func TestSmartWS_MultilineErrorAfterControlEvent(t *testing.T) {
@@ -452,7 +479,7 @@ func TestSmartWS_MultilineErrorAfterControlEvent(t *testing.T) {
 	c, rec := forcedWSContext(t, "/v1/responses", 1, "multiline-error")
 	_, err := s.Forward(c.Request.Context(), c, account, []byte(`{"model":"gpt-5.1","stream":true,"input":[{"type":"reasoning","encrypted_content":"opaque-history"}]}`))
 	require.Error(t, err)
-	require.EqualValues(t, 1, calls.Load())
+	require.EqualValues(t, 2, calls.Load())
 	require.Zero(t, upstream.callCount)
 	require.Contains(t, rec.Body.String(), "invalid_encrypted_content")
 	require.NotContains(t, rec.Body.String(), smartWSUncertainCode)

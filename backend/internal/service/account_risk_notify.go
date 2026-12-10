@@ -183,7 +183,7 @@ func (s *AccountRiskService) deliverNotification(ctx context.Context, now time.T
 					(e.Reason == "用量探测收到上游 401" || e.Reason == "查询账号用量收到上游 401") {
 					e.Notification = risk401HistoryOnly
 				}
-				if e.Notification == "pending" && !riskEventNotificationEnabled(r.Config, *e) {
+				if e.Notification == "pending" && (riskAPIFallbackID(state, e.AccountID) || !riskEventNotificationEnabled(r.Config, *e)) {
 					e.Notification = "cancelled"
 				}
 			}

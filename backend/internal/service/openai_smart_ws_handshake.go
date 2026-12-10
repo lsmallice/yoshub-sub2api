@@ -23,6 +23,7 @@ func (f smartWSHandshakeFailure) annotate(err *UpstreamFailoverError) {
 }
 
 func classifySmartWSHandshake(status int, body []byte) smartWSHandshakeFailure {
+	status = openAIConcurrentRequestStatus(status, body)
 	if isOpenAICyberAccessDenied(status, body) {
 		return smartWSHandshakeFailure{"cyber_access_denied", false}
 	}

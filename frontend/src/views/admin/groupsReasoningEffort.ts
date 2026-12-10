@@ -94,10 +94,17 @@ export function normalizeReasoningEffortSourceForPlatform(
   value: string | null | undefined,
 ): string {
   const normalized = value?.trim().toLowerCase() ?? "";
-  return supportsReasoningEffortPolicyPlatform(platform) &&
-    normalized === "none"
-    ? "none"
-    : normalizeReasoningEffortForPlatform(platform, value);
+  if (!supportsReasoningEffortPolicyPlatform(platform) || /\p{Cc}/u.test(normalized)) {
+    return "";
+  }
+  // Keep known aliases consistent with the backend; custom spellings retain
+  // their separators and are matched case-insensitively.
+  const alias = normalized.replace(/[-_ ]/g, "");
+  const canonical = alias === "extrahigh" ? "xhigh" : alias;
+  const source = openAIReasoningEffortValues.some((allowed) => allowed === canonical)
+    ? canonical
+    : normalized;
+  return Array.from(source).length <= 64 ? source : "";
 }
 
 export function normalizeReasoningEffortTargetForPlatform(
@@ -288,7 +295,7 @@ export function validateReasoningEffortMappings(
       } else if (!normalizeReasoningEffortSourceForPlatform(platform, from)) {
         errors[pair.id] = { ...errors[pair.id], from: "unsupportedFrom" };
       } else {
-        const key = `${scope}\0${from.toLowerCase()}`;
+        const key = `${scope}\0${normalizeReasoningEffortSourceForPlatform(platform, from)}`;
         sourcePairs.set(key, [...(sourcePairs.get(key) ?? []), pair]);
       }
       if (!to) {

@@ -75,7 +75,10 @@ func refillTimeoutCandidate(state *accountRefillState, jobs []AccountRefillJob, 
 			candidate = j
 		}
 	}
-	if candidate == nil || now.Before(deadline) || !validRefillPlanForProvider(candidate.Provider, candidate.Plan) {
+	if candidate == nil || now.Before(deadline) {
+		return nil
+	}
+	if !validRefillProviderPlan(candidate.Provider, candidate.Plan) {
 		return nil
 	}
 	return candidate
@@ -86,11 +89,12 @@ func applyRefillTimeoutRetry(state *accountRefillState, jobs []AccountRefillJob,
 		return
 	}
 	if job := refillTimeoutCandidate(state, jobs, now); job != nil {
+		route := refillNextRoute(state.Config, state.RotationCursor)
 		state.Evaluation.Needed = 1
 		state.Evaluation.Reason = refillTimeoutRetryReason
 		state.Evaluation.TimeoutRetryJobID = job.ID
-		state.Evaluation.TimeoutRetryPlan = job.Plan
-		state.Evaluation.TimeoutRetryProvider = job.Provider
+		state.Evaluation.TimeoutRetryPlan = route.plan
+		state.Evaluation.TimeoutRetryProvider = route.provider
 	}
 }
 
@@ -111,8 +115,13 @@ func refillTimeoutCheckDue(state *accountRefillState, now time.Time) bool {
 }
 
 func refillTimeoutReasonDetail(state *accountRefillState) string {
-	return fmt.Sprintf("号池健康储备为 0，补号超过 %d 分钟仍未导入；忽略待核对阻塞、在途上限、普通冷却和时段，按原套餐重新购买 1 个账号。原任务 %s 继续核对，原单可能仍交付并计费。",
-		int(refillTimeoutRetryDuration(state.Config)/time.Minute), state.Evaluation.TimeoutRetryJobID)
+	purchase := fmt.Sprintf("按当前方案从 %s 购买 1 个 %s 账号", refillProviderName(state.Evaluation.TimeoutRetryProvider), state.Evaluation.TimeoutRetryPlan)
+	if state.Config.RotationEnabled {
+		purchase = fmt.Sprintf("按轮转下一步从 %s 购买 1 个 %s 账号，并推进轮次",
+			refillProviderName(state.Evaluation.TimeoutRetryProvider), state.Evaluation.TimeoutRetryPlan)
+	}
+	return fmt.Sprintf("号池健康储备为 0，补号超过 %d 分钟仍未导入；忽略待核对阻塞、在途上限、普通冷却和时段，%s。原任务 %s 继续核对，原单可能仍交付并计费。",
+		int(refillTimeoutRetryDuration(state.Config)/time.Minute), purchase, state.Evaluation.TimeoutRetryJobID)
 }
 
 func refillTimeoutNotifyEnabled(c AccountRefillConfig) bool {

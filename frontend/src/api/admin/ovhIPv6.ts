@@ -43,6 +43,7 @@ export interface OvhIPv6StorageStats {
     reserved: number | null
     bound: number | null
     retiring: number | null
+    history_bytes?: number | null
     table_bytes: number | null
     index_bytes: number | null
     total_bytes: number | null
@@ -99,11 +100,11 @@ export const ovhIPv6API = {
   async setBackup(enabled: boolean): Promise<OvhIPv6Status> {
     return (await apiClient.put<OvhIPv6Status>('/admin/proxies/ovh-ipv6', { enabled }, { params: { pool: 'backup' } })).data
   },
-  async retirements(before = 0): Promise<Retirement[]> {
-    return (await apiClient.get<Retirement[]>('/admin/proxies/ovh-ipv6/retirements', { params: { before } })).data
+  async retirements(before = 0, pool?: OvhPool, signal?: AbortSignal): Promise<Retirement[]> {
+    return (await apiClient.get<Retirement[]>('/admin/proxies/ovh-ipv6/retirements', { params: { before, pool }, signal })).data
   },
-  async getStorage(signal?: AbortSignal): Promise<OvhIPv6StorageStats> {
-    return (await apiClient.get<OvhIPv6StorageStats>('/admin/proxies/ovh-ipv6/storage', { signal })).data
+  async getStorage(signal?: AbortSignal, pool?: OvhPool): Promise<OvhIPv6StorageStats> {
+    return (await apiClient.get<OvhIPv6StorageStats>('/admin/proxies/ovh-ipv6/storage', { signal, params: { pool } })).data
   },
   async setEnabled(enabled: boolean): Promise<OvhIPv6Status> {
     return (await apiClient.put<OvhIPv6Status>('/admin/proxies/ovh-ipv6', { enabled })).data

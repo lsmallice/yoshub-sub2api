@@ -12,7 +12,14 @@ const refillOrderPollInterval = 20 * time.Second
 // successful status checks also increment Attempts. Keep purchase retries and
 // provider metadata refreshes on their existing policy.
 func nextRefillOrderPoll(err error) time.Time {
-	delay := refillOrderPollInterval
+	return nextRefillOrderPollAfter(err, refillOrderPollInterval)
+}
+
+func nextMuzeOrderPoll(c AccountRefillConfig, err error) time.Time {
+	return nextRefillOrderPollAfter(err, time.Duration(max(accountRefillMinIntervalSeconds, c.CheckSeconds))*time.Second)
+}
+
+func nextRefillOrderPollAfter(err error, delay time.Duration) time.Time {
 	var remote *refillProviderError
 	if errors.As(err, &remote) {
 		delay = refillMax(delay, remote.retryAfter)

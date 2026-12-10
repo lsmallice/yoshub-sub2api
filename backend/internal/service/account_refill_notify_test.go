@@ -377,7 +377,7 @@ func TestRefillFailedNotificationIsDurableAndDoesNotBlockReplacement(t *testing.
 	require.Contains(t, n.messages[1], "Sub2API 补号失败")
 	require.Contains(t, n.messages[1], "套餐：pro20x")
 	require.Contains(t, n.messages[1], first.ID)
-	require.Contains(t, n.messages[1], "不推进轮转、不叠加补号")
+	require.Contains(t, n.messages[1], "正常推进轮转、不叠加补号")
 	require.NotContains(t, n.messages[1], "encrypted-fixture")
 	s = &AccountRefillService{store: store, provider: p, notifier: n, encryptor: s.encryptor, accounts: accounts, admin: accounts, groups: s.groups, loads: s.loads}
 	for i := 0; i < 3; i++ {

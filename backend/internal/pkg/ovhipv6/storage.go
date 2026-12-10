@@ -41,15 +41,16 @@ type StorageFile struct {
 // Database size includes only the dedicated live/unfinished lease relation and
 // its indexes. Shared proxy/account tables and database logs are not included.
 type StorageDatabase struct {
-	Available  bool   `json:"available"`
-	Error      string `json:"error,omitempty"`
-	Rows       *int64 `json:"rows"`
-	Reserved   *int64 `json:"reserved"`
-	Bound      *int64 `json:"bound"`
-	Retiring   *int64 `json:"retiring"`
-	TableBytes *int64 `json:"table_bytes"`
-	IndexBytes *int64 `json:"index_bytes"`
-	TotalBytes *int64 `json:"total_bytes"`
+	HistoryBytes *int64 `json:"history_bytes"`
+	Available    bool   `json:"available"`
+	Error        string `json:"error,omitempty"`
+	Rows         *int64 `json:"rows"`
+	Reserved     *int64 `json:"reserved"`
+	Bound        *int64 `json:"bound"`
+	Retiring     *int64 `json:"retiring"`
+	TableBytes   *int64 `json:"table_bytes"`
+	IndexBytes   *int64 `json:"index_bytes"`
+	TotalBytes   *int64 `json:"total_bytes"`
 }
 
 // ReadStorageFiles observes metadata for three fixed regular files only. It

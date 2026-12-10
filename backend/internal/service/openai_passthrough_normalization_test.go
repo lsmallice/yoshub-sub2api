@@ -1,11 +1,63 @@
 package service
 
 import (
+	"encoding/json"
+	"fmt"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 	"github.com/tidwall/gjson"
 )
+
+func TestCodexMaxToolCallsCompatibility(t *testing.T) {
+	for _, value := range []string{"3", "0", "null"} {
+		t.Run(value, func(t *testing.T) {
+			body := []byte(fmt.Sprintf(`{"model":"gpt-6.2-astra","input":[{"role":"user","content":"hello"}],"max_tool_calls":%s,"tools":[{"type":"function","name":"lookup","parameters":{"type":"object","properties":{"max_tool_calls":{"type":"integer"}}}}],"tool_choice":{"type":"function","name":"lookup"}}`, value))
+			check := func(t *testing.T, normalized []byte, stripped bool) {
+				t.Helper()
+				require.Equal(t, !stripped, gjson.GetBytes(normalized, "max_tool_calls").Exists())
+				if !stripped {
+					require.Equal(t, value, gjson.GetBytes(normalized, "max_tool_calls").Raw)
+				}
+				require.Equal(t, "lookup", gjson.GetBytes(normalized, "tools.0.name").String())
+				require.Equal(t, "integer", gjson.GetBytes(normalized, "tools.0.parameters.properties.max_tool_calls.type").String())
+				require.Equal(t, "lookup", gjson.GetBytes(normalized, "tool_choice.name").String())
+			}
+			for _, mode := range []struct {
+				name    string
+				cli     bool
+				compact bool
+			}{
+				{name: "http"},
+				{name: "codex_cli", cli: true},
+				{name: "compact", compact: true},
+			} {
+				t.Run(mode.name, func(t *testing.T) {
+					var request map[string]any
+					require.NoError(t, json.Unmarshal(body, &request))
+					applyCodexOAuthTransform(request, mode.cli, mode.compact)
+					normalized, err := json.Marshal(request)
+					require.NoError(t, err)
+					check(t, normalized, true)
+				})
+			}
+			for _, compact := range []bool{false, true} {
+				t.Run(fmt.Sprintf("passthrough_compact_%t", compact), func(t *testing.T) {
+					normalized, _, err := normalizeOpenAIPassthroughOAuthBody(body, compact)
+					require.NoError(t, err)
+					check(t, normalized, true)
+				})
+			}
+			for _, accountType := range []string{AccountTypeOAuth, AccountTypeSetupToken, AccountTypeAPIKey} {
+				t.Run("websocket_"+accountType, func(t *testing.T) {
+					normalized, _, err := normalizeOpenAIResponsesWebSocketCompatibilityBody(body, &Account{Platform: PlatformOpenAI, Type: accountType}, false)
+					require.NoError(t, err)
+					check(t, normalized, accountType != AccountTypeAPIKey)
+				})
+			}
+		})
+	}
+}
 
 func TestNormalizeOpenAIPassthroughOAuthBody_RemovesUnsupportedUser(t *testing.T) {
 	body := []byte(`{"model":"gpt-5.4","input":"hello","user":"user_123","metadata":{"user_id":"user_123"},"prompt_cache_retention":"24h","safety_identifier":"sid","stream_options":{"include_usage":true}}`)

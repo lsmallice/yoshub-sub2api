@@ -37,6 +37,7 @@ type AccountRefillRotationStep struct {
 }
 
 type AccountRefillConfig struct {
+	EmergencyConcurrency      *RefillEmergencyConfig                 `json:"emergency_concurrency,omitempty"`
 	Supplier558669            *Refill558669Limits                    `json:"supplier_558669,omitempty"`
 	PrimaryProvider           string                                 `json:"primary_provider,omitempty"`
 	MuzeFallback              *AccountRefillMuzeFallbackConfig       `json:"muze_fallback,omitempty"`
@@ -83,25 +84,27 @@ type AccountRefillConfig struct {
 }
 
 type AccountRefillDeliveryConfig struct {
-	SameAccountRetryCount            *int              `json:"same_account_retry_count,omitempty"`
-	PrivacyEnabled                   *bool             `json:"privacy_enabled,omitempty"`
-	OpenAIResponsesFlattenNamespaces *bool             `json:"openai_responses_flatten_namespaces,omitempty"`
-	WSMode                           string            `json:"ws_mode"`
-	ProxyMode                        string            `json:"proxy_mode"`
-	ProxyID                          *int64            `json:"proxy_id"`
-	NameTemplate                     string            `json:"name_template"`
-	NotesTemplate                    string            `json:"notes_template"`
-	Priority                         int               `json:"priority"`
-	LoadFactor                       int               `json:"load_factor"`
-	RateMultiplier                   float64           `json:"rate_multiplier"`
-	AutoPauseOnExpired               bool              `json:"auto_pause_on_expired"`
-	Status                           string            `json:"status"`
-	Schedulable                      bool              `json:"schedulable"`
-	FingerprintMode                  string            `json:"fingerprint_mode"`
-	ExpiryMode                       string            `json:"expiry_mode"`
-	FixedExpiresAt                   *int64            `json:"fixed_expires_at"`
-	HealthDurationMinutes            int               `json:"health_duration_minutes,omitempty"`
-	ModelMapping                     map[string]string `json:"model_mapping"`
+	IPv6Rotation                     *AccountIPv6RotationConfig `json:"ipv6_rotation,omitempty"`
+	SameAccountRetryCount            *int                       `json:"same_account_retry_count,omitempty"`
+	PrivacyEnabled                   *bool                      `json:"privacy_enabled,omitempty"`
+	OpenAIResponsesFlattenNamespaces *bool                      `json:"openai_responses_flatten_namespaces,omitempty"`
+	CodexRequestCompression          *bool                      `json:"codex_request_compression,omitempty"`
+	WSMode                           string                     `json:"ws_mode"`
+	ProxyMode                        string                     `json:"proxy_mode"`
+	ProxyID                          *int64                     `json:"proxy_id"`
+	NameTemplate                     string                     `json:"name_template"`
+	NotesTemplate                    string                     `json:"notes_template"`
+	Priority                         int                        `json:"priority"`
+	LoadFactor                       int                        `json:"load_factor"`
+	RateMultiplier                   float64                    `json:"rate_multiplier"`
+	AutoPauseOnExpired               bool                       `json:"auto_pause_on_expired"`
+	Status                           string                     `json:"status"`
+	Schedulable                      bool                       `json:"schedulable"`
+	FingerprintMode                  string                     `json:"fingerprint_mode"`
+	ExpiryMode                       string                     `json:"expiry_mode"`
+	FixedExpiresAt                   *int64                     `json:"fixed_expires_at"`
+	HealthDurationMinutes            int                        `json:"health_duration_minutes,omitempty"`
+	ModelMapping                     map[string]string          `json:"model_mapping"`
 }
 
 func DefaultAccountRefillConfig() AccountRefillConfig {
@@ -115,10 +118,16 @@ func DefaultAccountRefillConfig() AccountRefillConfig {
 }
 
 func (c AccountRefillConfig) Validate() error {
-	if c.PrimaryProvider != "" && c.PrimaryProvider != "1208" && c.PrimaryProvider != refillProviderMuze && c.PrimaryProvider != refillProvider558669 {
+	if v := c.EmergencyConcurrency; v != nil && (v.Limit < 0 || v.Limit > 10000 || v.Enabled && v.Limit < 1) {
+		return errors.New("应急并发须为 1–10000 的整数")
+	}
+	if c.PrimaryProvider != "" && c.PrimaryProvider != "1208" && c.PrimaryProvider != refillProviderMuze && c.PrimaryProvider != refillProvider558669 && c.PrimaryProvider != refillProviderFendudu {
 		return errors.New("无效的主号商")
 	}
 	if err := c.MuzeFallback.validate(); err != nil {
+		return err
+	}
+	if err := validateRefillFallbackPlans(c); err != nil {
 		return err
 	}
 	if err := c.validate558669(); err != nil {
@@ -134,7 +143,7 @@ func (c AccountRefillConfig) Validate() error {
 		return errors.New("最多配置 128 个套餐的账号并发")
 	}
 	for plan, concurrency := range c.PlanImportConcurrency {
-		if !validRefillPlanID(plan) || concurrency < 1 || concurrency > 10000 {
+		if !validRefillPlanSetting(plan) || concurrency < 1 || concurrency > 10000 {
 			return errors.New("套餐标识无效或账号并发不在 1–10000 范围内")
 		}
 	}
@@ -153,7 +162,7 @@ func (c AccountRefillConfig) Validate() error {
 	if math.IsNaN(c.Notifications.LowBalanceThreshold) || math.IsInf(c.Notifications.LowBalanceThreshold, 0) || c.Notifications.LowBalanceThreshold < 0 || c.Notifications.LowBalanceThreshold > 1e7 {
 		return errors.New("余额预警阈值须为 0–10000000 积分")
 	}
-	if c.GroupID <= 0 || !validRefillPlanForProvider(c.automaticProvider(), c.Plan) ||
+	if c.GroupID <= 0 || !validRefillProviderPlan(c.automaticProvider(), c.Plan) ||
 		!slices.Contains([]string{"capacity", "fixed", "interval"}, c.Mode) || !slices.Contains(c.DeliveryGroupIDs, c.GroupID) || len(c.DeliveryGroupIDs) > 100 ||
 		c.MaxInFlight < 1 || c.MaxInFlight > 20 || c.IntervalMinutes < 1 || c.IntervalMinutes > 10080 || c.IntervalQuantity < 1 || c.IntervalQuantity > 100 ||
 		c.MinReady < 1 || c.MaxReady < c.MinReady || c.MaxReady > 100 ||
@@ -178,6 +187,12 @@ func (c AccountRefillConfig) Validate() error {
 		return errors.New("结束时间格式应为 HH:mm，限定时段的开始和结束不能相同")
 	}
 	d := c.Delivery
+	if err := d.IPv6Rotation.validate(); err != nil {
+		return err
+	}
+	if d.IPv6Rotation != nil && d.IPv6Rotation.Enabled && d.IPv6Rotation.ProxyMode == "ovh_ipv6_same_pool" && !slices.Contains([]string{"ovh_ipv6", "ovh_ipv6_backup", "ovh_ipv6_next"}, d.ProxyMode) {
+		return errors.New("跟随初始 IP 池时，首次代理方式须选择从主池、备用池或主备轮转领取 IPv6")
+	}
 	if d.SameAccountRetryCount != nil && (*d.SameAccountRetryCount < 0 || *d.SameAccountRetryCount > maxPoolModeRetryCount) {
 		return errors.New("同账号重试次数须为 0–10")
 	}
@@ -224,6 +239,20 @@ func (c AccountRefillConfig) importConcurrencyForPlan(plan string) int {
 	return c.ImportConcurrency
 }
 
+func (c AccountRefillConfig) importConcurrencyForMuzeProduct(product string) int {
+	if concurrency, ok := c.PlanImportConcurrency[product]; ok {
+		return concurrency
+	}
+	return c.importConcurrencyForPlan(muzeTier(product))
+}
+
+func (c AccountRefillConfig) importConcurrencyForQuote(quote RefillQuote) int {
+	if quote.muzeProductID != "" {
+		return c.importConcurrencyForMuzeProduct(quote.muzeProductID)
+	}
+	return c.importConcurrencyForPlan(quote.Plan)
+}
+
 type AccountRefillJob struct {
 	EntitlementStatus      string                      `json:"entitlement_status,omitempty"`
 	DeliveryVersion        int64                       `json:"delivery_version,omitempty"`
@@ -237,7 +266,12 @@ type AccountRefillJob struct {
 	Provider               string                      `json:"provider,omitempty"`
 	MuzeProductID          string                      `json:"muze_product_id,omitempty"`
 	MuzeStudio             bool                        `json:"muze_studio,omitempty"`
+	FenduduVersion         int                         `json:"fendudu_version,omitempty"`
+	FenduduConnectionID    string                      `json:"fendudu_connection_id,omitempty"`
 	MuzeConnectionID       string                      `json:"muze_connection_id,omitempty"`
+	MuzeReloginAttempts    int                         `json:"muze_relogin_attempts,omitempty"`
+	MuzeReloginLastAt      *time.Time                  `json:"muze_relogin_last_at,omitempty"`
+	MuzeReloginBlocked     bool                        `json:"muze_relogin_blocked,omitempty"`
 	SubmissionStartedAt    *time.Time                  `json:"submission_started_at,omitempty"`
 	TimeoutIgnoredAt       *time.Time                  `json:"timeout_ignored_at,omitempty"`
 	SchedulingReleasedAt   *time.Time                  `json:"scheduling_released_at,omitempty"`
@@ -333,9 +367,12 @@ type AccountRefillEvaluation struct {
 }
 
 type accountRefillState struct {
+	Emergency             *refillEmergencyState                       `json:"emergency,omitempty"`
+	EmergencyGeneration   int64                                       `json:"emergency_generation,omitempty"`
 	Supplier558669        refill558669State                           `json:"supplier_558669,omitempty"`
 	MuzeFallback          accountRefillMuzeFallbackState              `json:"muze_fallback"`
 	WorkdayCalendar       *refillWorkdayCalendar                      `json:"workday_calendar,omitempty"`
+	Fendudu               fenduduRefillState                          `json:"fendudu_v2"`
 	Muze                  muzeRefillState                             `json:"muze"`
 	DailyScheduleStatus   AccountRefillDailyScheduleStatus            `json:"daily_schedule_status"`
 	DailyScheduleStatuses map[string]AccountRefillDailyScheduleStatus `json:"daily_schedule_statuses,omitempty"`
@@ -463,7 +500,7 @@ func refillInWindow(c AccountRefillConfig, now time.Time) bool {
 	return clock >= c.WindowStart || clock < c.WindowEnd
 }
 
-func evaluateAccountRefill(c AccountRefillConfig, accounts []Account, loads map[int64]*AccountLoadInfo, jobs []AccountRefillJob, now time.Time, plannedPlans ...string) AccountRefillEvaluation {
+func evaluateAccountRefill(c AccountRefillConfig, accounts []Account, loads map[int64]*AccountLoadInfo, jobs []AccountRefillJob, now time.Time, plannedPlans ...refillRoute) AccountRefillEvaluation {
 	e := AccountRefillEvaluation{CheckedAt: now, Accounts: []AccountRefillAccount{}}
 	for _, job := range jobs {
 		if refillJobTimedOut(c, job, now) {
@@ -491,7 +528,7 @@ func evaluateAccountRefill(c AccountRefillConfig, accounts []Account, loads map[
 			row.SourceExpiresAt = nil
 		}
 		row.Plan = refillAccountPlan(a, jobs)
-		threshold := refillQuotaThreshold(c, row.Plan)
+		threshold := refillQuotaThreshold(c, row.Plan, refillAccountIsMuze(a, jobs))
 		row.MinRemaining5h, row.MinRemaining7d = threshold.MinRemaining5h, threshold.MinRemaining7d
 		if load := loads[a.ID]; load != nil {
 			row.InUse = refillMax(0, load.CurrentConcurrency)

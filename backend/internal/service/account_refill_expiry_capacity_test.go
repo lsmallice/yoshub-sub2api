@@ -126,13 +126,13 @@ func TestRefillExpiryFailureWaitsForRenewedCapacityDemand(t *testing.T) {
 	require.NoError(t, s.run(ctx, false))
 	require.Len(t, p.orders, 2)
 	replacement := p.orders[1]
-	require.Equal(t, "pro5x", replacement.Plan)
+	require.Equal(t, "pro20x", replacement.Plan)
 	require.Equal(t, first.ID, replacement.ReplacesJobID)
 	require.Equal(t, first.ExpiryTarget, replacement.ExpiryTarget)
 	require.Equal(t, refillForecastReason, replacement.Reason)
 	state, err = decodeAccountRefillState(store.raw)
 	require.NoError(t, err)
-	require.Equal(t, 1, state.RotationCursor)
+	require.Zero(t, state.RotationCursor)
 }
 
 func TestRefillExpiryRechecksCapacityBeforeSpending(t *testing.T) {

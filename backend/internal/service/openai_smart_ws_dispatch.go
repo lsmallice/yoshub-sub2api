@@ -245,7 +245,11 @@ func (s *OpenAIGatewayService) finalizeSmartWSHTTPFailure(c *gin.Context, accoun
 	v, _ := c.Get(smartWSHTTPFailureKey)
 	failure, _ := v.(*smartWSHTTPFailure)
 	if failure == nil {
-		if smartWSOutcomeUncertain(c) {
+		// A validated terminal can still be rejected by a response formatter
+		// (for example, reasoning without a visible answer). Preserve its observed
+		// usage as well as interrupted-turn usage; stopSmartWSReplay still owns
+		// retry prevention. This must not manufacture a successful client result.
+		if smartWSOutcomeUncertain(c) || (err != nil && smartWSHasDispatched(c)) {
 			v, _ := c.Get(smartWSHTTPPartialKey)
 			if observed, ok := v.(*OpenAIForwardResult); ok && observed != nil {
 				if result == nil {
@@ -382,6 +386,7 @@ type smartWSDispatch struct {
 	httpPreOutputRecovery bool
 	transportFailure      atomic.Bool
 	replayUnsafe          atomic.Bool
+	reasoningReplayUnsafe atomic.Bool
 	readTimeout           time.Duration
 	readFailure           atomic.Pointer[smartws.SentError]
 }
@@ -428,7 +433,8 @@ func smartWSHasDispatched(c *gin.Context) bool {
 }
 
 const smartWSUncertainCode = "smart_ws_dispatch_uncertain"
-const smartWSUncertainMessage = "Upstream connection ended before a terminal result; the request may have been executed and was not replayed."
+const smartWSUncertainMessage = "upstream error: do request failed"
+const smartWSUncertainDiagnostic = "Upstream connection ended before a terminal result; the request may have been executed and was not replayed."
 
 func smartWSOutcomeUncertain(c *gin.Context) bool {
 	if c == nil {
@@ -483,6 +489,10 @@ func finalizeSmartWSUncertainFailure(c *gin.Context, result *OpenAIForwardResult
 			zap.Float64("read_timeout_seconds", d.readTimeout.Seconds()), zap.Bool("retry_before_output", retry),
 			zap.Int32("dispatch_state", d.state.Load()), zap.Bool("replay_unsafe", d.replayUnsafe.Load()))
 	}
+	if !retry {
+		// Keep the diagnostic cause even when a formatter already sent the public error.
+		setOpsUpstreamError(c, http.StatusInternalServerError, smartWSUncertainDiagnostic, detail)
+	}
 	if SmartWSFailureDelivered(c) {
 		return result, err
 	}
@@ -501,13 +511,12 @@ func finalizeSmartWSUncertainFailure(c *gin.Context, result *OpenAIForwardResult
 		d.state.Store(smartWSHTTPRetryable)
 		return result, failure
 	}
-	payload, _ := json.Marshal(gin.H{"error": gin.H{"type": "upstream_error", "code": smartWSUncertainCode, "message": smartWSUncertainMessage}})
-	setOpsUpstreamError(c, http.StatusBadGateway, smartWSUncertainMessage, detail)
+	payload, _ := json.Marshal(gin.H{"error": gin.H{"type": "upstream_error", "code": smartWSUncertainCode, "message": smartWSUncertainMessage, "status_code": http.StatusInternalServerError}})
 	if !c.Writer.Written() {
-		c.Data(http.StatusBadGateway, "application/json", payload)
+		c.Data(http.StatusInternalServerError, "application/json", payload)
 	} else {
 		if !strings.HasSuffix(strings.TrimRight(c.Request.URL.Path, "/"), "/chat/completions") {
-			payload, _ = json.Marshal(gin.H{"type": "error", "sequence_number": 0, "code": smartWSUncertainCode, "message": smartWSUncertainMessage, "param": nil})
+			payload, _ = json.Marshal(gin.H{"type": "error", "sequence_number": 0, "code": smartWSUncertainCode, "message": smartWSUncertainMessage, "param": nil, "status_code": http.StatusInternalServerError})
 		}
 		if _, writeErr := fmt.Fprintf(c.Writer, "data: %s\n\n", payload); writeErr != nil {
 			if result != nil {
@@ -519,7 +528,7 @@ func finalizeSmartWSUncertainFailure(c *gin.Context, result *OpenAIForwardResult
 	}
 	MarkResponseCommitted(c)
 	c.Set(smartWSFailureDeliveredKey, true)
-	return result, smartWSStopFailure(http.StatusBadGateway, payload, nil)
+	return result, smartWSStopFailure(http.StatusInternalServerError, payload, nil)
 }
 
 // Also applied at the public forward boundary, so stream, timeout, conversion
@@ -554,6 +563,7 @@ func smartWSUncertainError(err error) error {
 }
 
 func smartWSStopFailure(status int, body []byte, headers http.Header) *UpstreamFailoverError {
+	status = openAIConcurrentRequestStatus(status, body)
 	failure := &UpstreamFailoverError{StatusCode: status, ResponseBody: body, ResponseHeaders: headers, NextAccountAction: NextAccountStop}
 	if isOpenAIDeterministicRequestError(status, body) {
 		failure.Scope, failure.Reason = GatewayFailureScopeRequest, openAIRequestErrorReason
@@ -567,6 +577,7 @@ func smartWSStopFailure(status int, body []byte, headers http.Header) *UpstreamF
 }
 
 func (s *OpenAIGatewayService) writeSmartWSHTTPError(c *gin.Context, account *Account, resp *http.Response, payload []byte, upstreamModel ...string) error {
+	resp.StatusCode = openAIConcurrentRequestStatus(resp.StatusCode, payload)
 	if mark := GetOpsCyberPolicy(c); mark != nil && mark.Body != "" {
 		// A later authoritative policy refusal owns the failure, even if the
 		// first envelope looked like rate limiting.

@@ -93,11 +93,11 @@ func (s *AccountRefillService) DownloadDelivery(ctx context.Context, id string) 
 	if job == nil {
 		return nil, refillDownloadError(http.StatusNotFound, "当前分组没有此补号任务")
 	}
-	if job.Provider == retiredRefillProvider {
+	if job.legacyFendudu() {
 		return nil, refillDownloadError(http.StatusGone, "旧号商订单已转为历史记录")
 	}
-	if job.Provider == refillProviderMuze {
-		return nil, refillDownloadError(http.StatusBadRequest, "Muze 通过连接推号，请在账号列表导出交付 JSON")
+	if job.Provider == refillProviderMuze || job.Provider == refillProviderFendudu {
+		return nil, refillDownloadError(http.StatusBadRequest, refillProviderName(job.Provider)+" 通过连接推号，请在账号列表导出交付 JSON")
 	}
 	if job.Status == "delivery_expired" || refillDeliveryExpired(job.ExpiresAt, time.Now()) {
 		return nil, refillDownloadError(http.StatusGone, "号商交付已过租期，无法下载 JSON")

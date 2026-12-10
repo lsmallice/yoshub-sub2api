@@ -92,6 +92,13 @@ func isOpenAIAccount(account *Account) bool {
 // handleOpenAIAccountUpstreamError expects canonicalModel to be the model used
 // for scheduling after applying account mapping exactly once.
 func (s *OpenAIGatewayService) handleOpenAIAccountUpstreamError(ctx context.Context, account *Account, statusCode int, headers http.Header, responseBody []byte, canonicalModel ...string) bool {
+	if s.apiFallbackExempt(ctx, account) {
+		return false
+	}
+	if account != nil && account.Platform == PlatformOpenAI {
+		statusCode = openAIConcurrentRequestStatus(statusCode, responseBody)
+		responseBody = openAIConcurrentRequestClientBody(responseBody)
+	}
 	if isOpenAIDeterministicRequestError(statusCode, responseBody) {
 		return false
 	}
@@ -231,6 +238,7 @@ func (s *OpenAIGatewayService) handleOpenAIAccountUpstreamError(ctx context.Cont
 }
 
 func shouldCooldownOpenAITransientUpstreamError(statusCode int, responseBody []byte) bool {
+	statusCode = openAIConcurrentRequestStatus(statusCode, responseBody)
 	switch statusCode {
 	case http.StatusInternalServerError, http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout, 520, 521, 522, 523, 524:
 		return true

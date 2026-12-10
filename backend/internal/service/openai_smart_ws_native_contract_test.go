@@ -318,6 +318,8 @@ func TestSmartWSNativeContractUncertainSecondTurn(t *testing.T) {
 			require.Len(t, frames, 2)
 			require.Equal(t, "response.completed", gjson.GetBytes(frames[0], "type").String())
 			require.Equal(t, smartWSUncertainCode, gjson.GetBytes(frames[1], "error.code").String())
+			require.Equal(t, "upstream error: do request failed", gjson.GetBytes(frames[1], "error.message").String())
+			require.EqualValues(t, 500, gjson.GetBytes(frames[1], "status").Int())
 		})
 	}
 }

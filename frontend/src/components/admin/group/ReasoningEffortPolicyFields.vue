@@ -140,7 +140,10 @@
                 :placeholder="t('admin.groups.form.reasoningEffortFromPlaceholder')"
                 :error="showValidation && !!pairErrors(pair.id).from"
                 :aria-label="t('admin.groups.form.reasoningEffortFrom')"
-                :searchable="false"
+                :searchable="true"
+                :search-placeholder="t('admin.groups.form.reasoningEffortFromPlaceholder')"
+                :creatable-prefix="t('admin.groups.form.reasoningEffortFromCustom')"
+                creatable
                 clearable
                 @update:model-value="updatePair(group.id, pair.id, 'from', $event)"
               />

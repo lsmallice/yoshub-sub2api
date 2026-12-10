@@ -32,6 +32,9 @@ type openAIWSClientFrameConn struct {
 	restoreResponseModel func([]byte) []byte
 	restoreToolNames     func([]byte) []byte
 	rewriteServiceTier   func([]byte) []byte
+	// Upstream reports its own catalog ETag; clients compare it with the ETag
+	// of the manifest the gateway served them.
+	rewriteModelsETag func([]byte) []byte
 }
 
 // openAIWSPolicyEnforcingFrameConn wraps a client-side FrameConn and runs
@@ -137,6 +140,7 @@ func openAIWSPassthroughPolicyModelFromSessionFrame(account *Account, payload []
 
 type openAIWSPassthroughUsageMeta struct {
 	serviceTier              atomic.Pointer[string]
+	requestedServiceTier     atomic.Pointer[string]
 	reasoningEffort          atomic.Pointer[string]
 	requestedReasoningEffort atomic.Pointer[string]
 	requestModel             atomic.Pointer[string]
@@ -650,6 +654,9 @@ func (c *openAIWSClientFrameConn) WriteFrame(ctx context.Context, msgType coderw
 		if normalized, changed := normalizeCompletedImageGenerationStatus(payload); changed {
 			payload = normalized
 		}
+		if stripped, ok := stripOpenAISafetyReviewDetailsForClient(payload); ok {
+			payload = stripped
+		}
 		if c.restoreResponseModel != nil {
 			payload = c.restoreResponseModel(payload)
 		}
@@ -658,6 +665,12 @@ func (c *openAIWSClientFrameConn) WriteFrame(ctx context.Context, msgType coderw
 		}
 		if c.rewriteServiceTier != nil {
 			payload = c.rewriteServiceTier(payload)
+		}
+		if c.rewriteModelsETag != nil {
+			payload = c.rewriteModelsETag(payload)
+		}
+		if rewritten, changed := sanitizeOpenAICapacityShedErrorCodeForClient(payload); changed {
+			payload = rewritten
 		}
 	}
 	return c.conn.Write(ctx, msgType, payload)
@@ -802,6 +815,7 @@ func (s *OpenAIGatewayService) proxyResponsesWebSocketV2Passthrough(
 		firstClientMessage = accountScopedFirst
 	}
 	usageMeta := newOpenAIWSPassthroughUsageMeta(initialRequestModel, firstClientMessage)
+	usageMeta.requestedServiceTier.Store(requestedOpenAIServiceTier(originalFirstClientMessage))
 	updatedFirst, blocked, policyErr := s.applyOpenAIFastPolicyToWSResponseCreate(ctx, account, capturedSessionModel, firstClientMessage)
 	if policyErr != nil {
 		return fmt.Errorf("apply openai fast policy on first ws frame: %w", policyErr)
@@ -917,7 +931,7 @@ func (s *OpenAIGatewayService) proxyResponsesWebSocketV2Passthrough(
 		}
 		dialCtx, cancelDial := context.WithTimeout(ctx, s.openAIWSDialTimeout())
 		pool := s.getOpenAIWSConnPool()
-		releaseConn, finishDial, capacityErr := pool.reserveSmartWSDial(dialCtx, openAIWSAcquireRequest{Account: account, WSURL: wsURL, Headers: headers, ProxyURL: proxyURL})
+		releaseConn, finishDial, capacityErr := pool.reserveSmartWSDial(dialCtx, openAIWSAcquireRequest{RefillGroupID: getOpenAIGroupIDFromContext(c), Account: account, WSURL: wsURL, Headers: headers, ProxyURL: proxyURL})
 		if capacityErr != nil {
 			cancelDial()
 			return capacityErr
@@ -946,6 +960,7 @@ func (s *OpenAIGatewayService) proxyResponsesWebSocketV2Passthrough(
 		}
 		cancelDial()
 		if err == nil {
+			recordOpenAIWSUpstreamMessageLimit(account.ID, handshakeHeaders)
 			break
 		}
 		var handshakeErr *openAIWSHandshakeError
@@ -1049,6 +1064,9 @@ func (s *OpenAIGatewayService) proxyResponsesWebSocketV2Passthrough(
 		},
 		rewriteServiceTier: func(payload []byte) []byte {
 			return smartWSClientFrame(c, account, rewriteOpenAIResponseServiceTier(payload, account, usageMeta.serviceTier.Load()))
+		},
+		rewriteModelsETag: func(payload []byte) []byte {
+			return rewriteCodexResponseMetadataModelsETag(getOpenAIGroupIDFromContext(c), payload)
 		},
 	}
 	policyClientConn := &openAIWSPolicyEnforcingFrameConn{
@@ -1215,6 +1233,7 @@ func (s *OpenAIGatewayService) proxyResponsesWebSocketV2Passthrough(
 					}
 				}
 				usageMeta.updateFromResponseCreate(out, model, requestModelForThisFrame)
+				usageMeta.requestedServiceTier.Store(requestedOpenAIServiceTier(payload))
 				_, actualModel := usageMeta.turnModels(requestModelForThisFrame)
 				SetOpsUpstreamModel(c, actualModel)
 				responseCreateAtCopy := responseCreateAt
@@ -1331,6 +1350,7 @@ func (s *OpenAIGatewayService) proxyResponsesWebSocketV2Passthrough(
 					UpstreamResponseModelConflict: turn.ResponseModelConflict,
 					UpstreamResponseServiceTier:   normalizeObservedOpenAIServiceTier(turn.ResponseServiceTier),
 					ServiceTier:                   usageMeta.serviceTier.Load(),
+					RequestedServiceTier:          usageMeta.requestedServiceTier.Load(),
 					ReasoningEffort:               usageMeta.reasoningEffort.Load(),
 					RequestedReasoningEffort:      usageMeta.requestedReasoningEffort.Load(),
 					Stream:                        true,
@@ -1510,6 +1530,7 @@ func (s *OpenAIGatewayService) proxyResponsesWebSocketV2Passthrough(
 		UpstreamResponseModelConflict: relayResult.ResponseModelConflict,
 		UpstreamResponseServiceTier:   normalizeObservedOpenAIServiceTier(relayResult.ResponseServiceTier),
 		ServiceTier:                   usageMeta.serviceTier.Load(),
+		RequestedServiceTier:          usageMeta.requestedServiceTier.Load(),
 		ReasoningEffort:               usageMeta.reasoningEffort.Load(),
 		RequestedReasoningEffort:      usageMeta.requestedReasoningEffort.Load(),
 		Stream:                        true,

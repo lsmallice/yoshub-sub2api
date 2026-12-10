@@ -132,7 +132,7 @@ func TestResponseServiceTierWSHTTPBridge(t *testing.T) {
 	c.Request = httptest.NewRequest(http.MethodGet, "/v1/responses", nil)
 	var wire []byte
 	result, err := svc.proxyOpenAIWSHTTPBridgeTurn(context.Background(), c, account, "test", body, len(body),
-		"gpt-6.2-sol", "", "", "", "", 1, func(message []byte) error { wire = append([]byte(nil), message...); return nil })
+		"gpt-6.2-sol", "", "", "", "", 1, nil, func(message []byte) error { wire = append([]byte(nil), message...); return nil })
 	require.NoError(t, err)
 	require.Equal(t, "default", result.UpstreamResponseServiceTier)
 	require.Equal(t, "ultrafast", gjson.GetBytes(wire, "response.service_tier").String())

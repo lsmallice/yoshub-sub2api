@@ -20,14 +20,15 @@ import (
 )
 
 type Config struct {
-	Prefix        string `json:"prefix"`
-	Interface     string `json:"interface"`
-	ProxyListen   string `json:"proxy_listen"`
-	ControlListen string `json:"control_listen"`
-	AdvertiseHost string `json:"advertise_host"`
-	ControlToken  string `json:"control_token"`
-	StateDir      string `json:"state_dir"`
-	ProbeURL      string `json:"probe_url"`
+	Prefix           string `json:"prefix"`
+	AllocationPrefix string `json:"allocation_prefix,omitempty"`
+	Interface        string `json:"interface"`
+	ProxyListen      string `json:"proxy_listen"`
+	ControlListen    string `json:"control_listen"`
+	AdvertiseHost    string `json:"advertise_host"`
+	ControlToken     string `json:"control_token"`
+	StateDir         string `json:"state_dir"`
+	ProbeURL         string `json:"probe_url"`
 }
 
 const pendingLifetime = 15 * time.Minute
@@ -54,11 +55,22 @@ func ReadConfig(path string) (Config, error) {
 	return c, c.Validate()
 }
 
+func (c Config) allocationRange() string {
+	if c.AllocationPrefix != "" {
+		return c.AllocationPrefix
+	}
+	return c.Prefix
+}
+
+func (c Config) address(sequence string) (netip.Addr, error) {
+	return ovhipv6.AddressInRange(c.Prefix, c.allocationRange(), sequence)
+}
+
 func (c Config) Validate() error {
-	if _, err := ovhipv6.Address(c.Prefix, "1"); err != nil {
+	if _, err := c.address("1"); err != nil {
 		return err
 	}
-	p := netip.MustParsePrefix(c.Prefix)
+	p := netip.MustParsePrefix(c.allocationRange())
 	if !p.Addr().IsGlobalUnicast() || p.Addr().IsPrivate() {
 		return errors.New("public IPv6 prefix required")
 	}

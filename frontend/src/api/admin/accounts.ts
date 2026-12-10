@@ -1167,7 +1167,15 @@ export async function refreshOpenCodeGoUsage(id: number): Promise<OpenCodeGoUsag
   return data
 }
 
+export async function getExcelAuthorizationResult(receipt: string, accountID?: number): Promise<boolean> {
+  const { data } = await apiClient.get<{ saved: boolean }>(`/admin/openai/excel-authorization-result/${receipt}`, {
+    params: accountID === undefined ? undefined : { account_id: accountID }
+  })
+  return data.saved === true
+}
+
 export const accountsAPI = {
+  getExcelAuthorizationResult,
   list,
   listWithEtag,
   getUpstreamBillingRatesWithEtag,

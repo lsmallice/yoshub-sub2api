@@ -76,7 +76,11 @@ func (h *ProxyHandler) ListIPv6Retirements(c *gin.Context) {
 		response.Error(c, 503, "IPv6 退役记录暂不可用")
 		return
 	}
-	items, err := svc.ListIPv6Retirements(c.Request.Context(), before)
+	ctx, valid := ipv6HistoryContext(c)
+	if !valid {
+		return
+	}
+	items, err := svc.ListIPv6Retirements(ctx, before)
 	if err != nil {
 		response.ErrorFrom(c, err)
 		return

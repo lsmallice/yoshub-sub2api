@@ -115,7 +115,7 @@ func TestOpenAICodexSystemRoleHTTPBridgePreservesContinuationAndStops400(t *test
 				c.Request = httptest.NewRequest(http.MethodGet, "/v1/responses", nil)
 				payload := []byte(`{"type":"response.create","generate":true,"model":"gpt-5.1","instructions":"keep instructions","previous_response_id":"resp_prev","sequence":900719925474099312345,"input":[{"role":"user","content":"before"},{"type":"message","id":"msg_system","role":"system","content":[{"type":"input_text","text":"rules"},{"type":"input_image","image_url":"data:image/png;base64,AA=="}]},{"type":"reasoning","id":"rs_prev","summary":[],"encrypted_content":"opaque"}]}`)
 				var writes [][]byte
-				result, err := svc.proxyOpenAIWSHTTPBridgeTurn(context.Background(), c, account, "test-token", payload, len(payload), "gpt-5.1", "", "", "", "", turn, func(message []byte) error {
+				result, err := svc.proxyOpenAIWSHTTPBridgeTurn(context.Background(), c, account, "test-token", payload, len(payload), "gpt-5.1", "", "", "", "", turn, nil, func(message []byte) error {
 					writes = append(writes, bytes.Clone(message))
 					return nil
 				})

@@ -485,9 +485,8 @@ func TestAnthropicFailoverEntries_ExplicitModelScopeOnlyCoolsModel(t *testing.T)
 
 		svc.handleRetryExhaustedSideEffects(context.Background(), newResponse(http.StatusForbidden, `{"error":{"message":"forbidden"}}`), account, "claude-sonnet-4-5")
 
-		require.Zero(t, repo.errorCalls)
+		require.Equal(t, 1, repo.errorCalls, "the permanent auth policy still applies after OAuth temporary rules are disabled")
 		require.Zero(t, repo.tempCalls)
-		require.Len(t, repo.modelRateLimitCalls, 1)
-		require.Equal(t, "claude-sonnet-4-5", repo.modelRateLimitCalls[0].scope)
+		require.Empty(t, repo.modelRateLimitCalls)
 	})
 }

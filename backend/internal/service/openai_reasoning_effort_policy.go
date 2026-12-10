@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/Wei-Shaw/sub2api/internal/domain"
 	"github.com/tidwall/gjson"
@@ -28,11 +30,24 @@ const (
 var openAIReasoningEffortValues = []string{"minimal", "low", "medium", "high", "xhigh", "max"}
 var anthropicReasoningEffortValues = []string{"low", "medium", "high", "xhigh", "max"}
 
-func normalizeReasoningEffortMappingSource(raw string) string {
+func normalizeKnownReasoningEffort(raw string) string {
 	if strings.EqualFold(strings.TrimSpace(raw), "none") {
 		return "none"
 	}
 	return NormalizeMaxReasoningEffort(raw)
+}
+
+func normalizeReasoningEffortMappingSource(raw string) string {
+	value := strings.ToLower(strings.TrimSpace(raw))
+	if strings.ContainsFunc(value, unicode.IsControl) {
+		return ""
+	}
+	// Preserve existing aliases for known efforts. Other source values are
+	// explicit client spellings (for example "hight"), matched case-insensitively.
+	if canonical := normalizeKnownReasoningEffort(value); canonical != "" {
+		return canonical
+	}
+	return value
 }
 
 func normalizeReasoningEffortMappingTarget(raw string) string {
@@ -333,8 +348,8 @@ func selectReasoningEffortMapping(mappings []ReasoningEffortMapping, from, reque
 	return best.mapping, true
 }
 
-// NormalizeReasoningEffortMappings validates group mapping rules against the
-// fixed effort values supported by the selected platform. Optional model scopes are
+// NormalizeReasoningEffortMappings accepts custom request spellings while
+// restricting targets to effort values supported by the platform or deny. Model scopes are
 // canonicalized to exact/prefix/suffix match; empty type and model keep the
 // global all-models rule.
 func NormalizeReasoningEffortMappings(platform string, raw []ReasoningEffortMapping) ([]ReasoningEffortMapping, error) {
@@ -350,17 +365,13 @@ func NormalizeReasoningEffortMappings(platform string, raw []ReasoningEffortMapp
 		if from == "" || to == "" {
 			return nil, fmt.Errorf("reasoning effort mapping %d contains an empty or unknown value", i+1)
 		}
-		if len(from) > maxReasoningEffortValueLen || len(to) > maxReasoningEffortValueLen {
+		if utf8.RuneCountInString(from) > maxReasoningEffortValueLen || len(to) > maxReasoningEffortValueLen {
 			return nil, fmt.Errorf("reasoning effort mapping %d values cannot exceed %d characters", i+1, maxReasoningEffortValueLen)
 		}
-		if from != "none" {
-			if _, err := normalizeMaxReasoningEffortForPlatform(platform, from); err != nil {
-				return nil, fmt.Errorf("reasoning effort mapping %d source: %w", i+1, err)
-			}
-		} else if len(reasoningEffortValuesForPlatform(platform)) == 0 {
+		if len(reasoningEffortValuesForPlatform(platform)) == 0 {
 			return nil, fmt.Errorf(
-				"reasoning effort mapping %d source: reasoning effort policy is only supported for platforms %q and %q",
-				i+1, PlatformOpenAI, PlatformComposite,
+				"reasoning effort mapping %d source: reasoning effort policy is only supported for platforms %q, %q, and %q",
+				i+1, PlatformAnthropic, PlatformOpenAI, PlatformComposite,
 			)
 		}
 		if to != ReasoningEffortMappingDeny {

@@ -171,7 +171,7 @@
           {{
             currentLoading
               ? t('admin.accounts.oauth.verifying')
-              : t('admin.accounts.oauth.completeAuth')
+              : openaiOAuth.excelReceipt.value ? t('admin.accounts.openai.excelCheckSave') : t('admin.accounts.oauth.completeAuth')
           }}
         </button>
       </div>
@@ -200,6 +200,7 @@ import OAuthAuthorizationFlow from './OAuthAuthorizationFlow.vue'
 // Type for exposed OAuthAuthorizationFlow component
 // Note: defineExpose automatically unwraps refs, so we use the unwrapped types
 interface OAuthFlowExposed {
+  clearCallback?: () => void
   authCode: string
   oauthState: string
   projectId: string
@@ -275,6 +276,7 @@ const isManualInputMethod = computed(() => {
 })
 
 const canExchangeCode = computed(() => {
+  if (openaiOAuth.excelReceipt.value) return !openaiOAuth.excelSaving.value
   const authCode = oauthFlowRef.value?.authCode || ''
   const sessionId = currentSessionId.value
   const loading = currentLoading.value
@@ -341,58 +343,64 @@ const handleGenerateUrl = async () => {
   }
 }
 
+const saveOpenAIReAuthorization = async (account: Account, authCode: string, receipt?: string): Promise<boolean> => {
+  const oauthClient = openaiOAuth
+  const sessionId = oauthClient.sessionId.value
+  if (!sessionId || !authCode.trim()) return false
+  const stateToUse = (oauthFlowRef.value?.oauthState || oauthClient.oauthState.value || '').trim()
+  if (!stateToUse) {
+    oauthClient.error.value = t('admin.accounts.oauth.authFailed')
+    appStore.showError(oauthClient.error.value)
+    return false
+  }
+
+  if (receipt) oauthFlowRef.value?.clearCallback?.()
+  const tokenInfo = await oauthClient.exchangeAuthCode(
+    authCode.trim(),
+    sessionId,
+    stateToUse,
+    account.proxy_id
+  )
+  if (!tokenInfo || (receipt && receipt !== oauthClient.excelReceipt.value)) return false
+
+  // Build credentials and extra info
+  let credentials = oauthClient.buildCredentials(tokenInfo)
+  let extra = oauthClient.buildExtraInfo(tokenInfo)
+  if (account.credentials?.client_id === OPENAI_EXCEL_CLIENT_ID) {
+    // Reauthorization rotates the same grant and preserves its routing policy.
+    credentials = { ...account.credentials, ...credentials }
+    extra = { ...account.extra, ...extra, openai_excel_bps: account.extra?.openai_excel_bps === true }
+  }
+
+  // Update account with new credentials
+  await adminAPI.accounts.update(account.id, {
+    type: 'oauth', // OpenAI OAuth is always 'oauth' type
+    credentials: receipt ? { ...credentials, excel_bps_authorization_receipt: receipt } : credentials,
+    extra: receipt ? { ...extra, excel_bps_authorization_receipt: receipt } : extra
+  })
+  return true
+}
+
 const handleExchangeCode = async () => {
   if (!props.account) return
 
   const authCode = oauthFlowRef.value?.authCode || ''
-  if (!authCode.trim()) return
+  if (!authCode.trim() && !openaiOAuth.excelReceipt.value) return
 
   if (isOpenAILike.value) {
-    // OpenAI OAuth flow
-    const oauthClient = openaiOAuth
-    const sessionId = oauthClient.sessionId.value
-    if (!sessionId) return
-    const stateToUse = (oauthFlowRef.value?.oauthState || oauthClient.oauthState.value || '').trim()
-    if (!stateToUse) {
-      oauthClient.error.value = t('admin.accounts.oauth.authFailed')
-      appStore.showError(oauthClient.error.value)
-      return
-    }
-
-    const tokenInfo = await oauthClient.exchangeAuthCode(
-      authCode.trim(),
-      sessionId,
-      stateToUse,
-      props.account.proxy_id
-    )
-    if (!tokenInfo) return
-
-    // Build credentials and extra info
-    let credentials = oauthClient.buildCredentials(tokenInfo)
-    let extra = oauthClient.buildExtraInfo(tokenInfo)
-    if (props.account.credentials?.client_id === OPENAI_EXCEL_CLIENT_ID) {
-      // Reauthorization rotates the same grant and preserves its routing policy.
-      credentials = { ...props.account.credentials, ...credentials }
-      extra = { ...props.account.extra, ...extra, openai_excel_bps: props.account.extra?.openai_excel_bps === true }
-    }
-
+    const account = props.account
     try {
-      // Update account with new credentials
-      await adminAPI.accounts.update(props.account.id, {
-        type: 'oauth', // OpenAI OAuth is always 'oauth' type
-        credentials,
-        extra
-      })
-
-      // Clear error status after successful re-authorization
-      await adminAPI.accounts.clearError(props.account.id)
-
+      const saved = account.credentials?.client_id === OPENAI_EXCEL_CLIENT_ID
+        ? await openaiOAuth.submitExcelCallback(receipt => saveOpenAIReAuthorization(account, authCode, receipt), account.id)
+        : await saveOpenAIReAuthorization(account, authCode)
+      if (!saved) return
+      await adminAPI.accounts.clearError(account.id)
       appStore.showSuccess(t('admin.accounts.reAuthorizedSuccess'))
       emit('reauthorized')
       handleClose()
     } catch (error: any) {
-      oauthClient.error.value = error.response?.data?.detail || t('admin.accounts.oauth.authFailed')
-      appStore.showError(oauthClient.error.value)
+      openaiOAuth.error.value = error.response?.data?.detail || t('admin.accounts.oauth.authFailed')
+      appStore.showError(openaiOAuth.error.value)
     }
   } else if (isGemini.value) {
     const sessionId = geminiOAuth.sessionId.value

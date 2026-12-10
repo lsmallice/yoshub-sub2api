@@ -960,6 +960,7 @@ func (s *AccountRepoSuite) TestClearRateLimit() {
 func (s *AccountRepoSuite) TestResetQuotaUsedAndClearRateLimitCooldownPreservesOtherRuntimeState() {
 	account := mustCreateAccount(s.T(), s.client, &service.Account{
 		Name: "acc-reset-quota-cooldown",
+		Type: service.AccountTypeAPIKey, // OAuth accounts do not accept temporary scheduling pauses.
 		Extra: map[string]any{
 			"quota_used":        12.5,
 			"quota_daily_used":  5.0,
@@ -1005,7 +1006,7 @@ func (s *AccountRepoSuite) TestResetQuotaUsedAndClearRateLimitCooldownPreservesO
 }
 
 func (s *AccountRepoSuite) TestTempUnschedulableFieldsLoadedByGetByIDAndGetByIDs() {
-	acc1 := mustCreateAccount(s.T(), s.client, &service.Account{Name: "acc-temp-1"})
+	acc1 := mustCreateAccount(s.T(), s.client, &service.Account{Name: "acc-temp-1", Type: service.AccountTypeAPIKey})
 	acc2 := mustCreateAccount(s.T(), s.client, &service.Account{Name: "acc-temp-2"})
 
 	until := time.Now().Add(15 * time.Minute).UTC().Truncate(time.Second)
@@ -1044,7 +1045,7 @@ func (s *AccountRepoSuite) TestTempUnschedulableFieldsLoadedByGetByIDAndGetByIDs
 }
 
 func (s *AccountRepoSuite) TestSetTempUnschedulableSkipsOutboxWhenWindowDoesNotExtend() {
-	account := mustCreateAccount(s.T(), s.client, &service.Account{Name: "acc-temp-noop"})
+	account := mustCreateAccount(s.T(), s.client, &service.Account{Name: "acc-temp-noop", Type: service.AccountTypeAPIKey})
 	cacheRecorder := &schedulerCacheRecorder{}
 	s.repo.schedulerCache = cacheRecorder
 

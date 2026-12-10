@@ -190,14 +190,14 @@ func quote558669FromCatalog(state *accountRefillState, plan string) (*RefillQuot
 			continue
 		}
 		if !q.Enabled {
-			return nil, supplyUnavailable("558669 所选套餐暂不可用")
+			return nil, refillStockUnavailable("558669 所选套餐暂不可用")
 		}
 		if q.Price > state.Config.limits558669().MaxUnitPrice {
 			return nil, invalidManualRefill("558669 单价超过配置上限")
 		}
 		return &q, nil
 	}
-	return nil, supplyUnavailable("558669 未开放所选套餐")
+	return nil, refillStockUnavailable("558669 未开放所选套餐")
 }
 
 func (s *AccountRefillService) reserved558669(ctx context.Context, state *accountRefillState) (float64, error) {

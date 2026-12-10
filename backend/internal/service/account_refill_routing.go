@@ -14,6 +14,9 @@ const retiredRefillProvider = "fendudu"
 
 // The empty job provider is the on-disk identifier for 1208, including old orders.
 func (c AccountRefillConfig) automaticProvider() string {
+	if c.PrimaryProvider == refillProviderFendudu {
+		return refillProviderFendudu
+	}
 	if c.PrimaryProvider == refillProvider558669 {
 		return refillProvider558669
 	}
@@ -29,6 +32,9 @@ func otherRefillProvider(primary string) string {
 	return refillProviderMuze
 }
 func refillPublicProvider(provider string) string {
+	if provider == refillProviderFendudu {
+		return provider
+	}
 	if provider == refillProvider558669 {
 		return provider
 	}
@@ -38,6 +44,9 @@ func refillPublicProvider(provider string) string {
 	return "1208"
 }
 func refillProviderName(provider string) string {
+	if provider == refillProviderFendudu {
+		return "粉嘟嘟"
+	}
 	if provider == refillProvider558669 {
 		return provider
 	}
@@ -47,6 +56,9 @@ func refillProviderName(provider string) string {
 	return "1208"
 }
 func (state *accountRefillState) providerBackoff(provider string) time.Time {
+	if provider == refillProviderFendudu {
+		return state.Fendudu.RetryAt
+	}
 	if provider == refillProvider558669 {
 		return state.Supplier558669.RetryAt
 	}
@@ -81,10 +93,10 @@ func migrateRetiredRefillProvider(raw string, state *accountRefillState) error {
 	}
 	for i := range state.Jobs {
 		j := &state.Jobs[i]
-		if j.MuzeFallbackJobID == "" {
+		if j.MuzeFallbackJobID == "" && i < len(legacy.Jobs) {
 			j.MuzeFallbackJobID = legacy.Jobs[i].FallbackID
 		}
-		if j.Provider == retiredRefillProvider && j.pending() {
+		if j.legacyFendudu() && j.pending() {
 			j.Status = "blocked"
 			j.Error = "旧号商订单已停止自动核对，请到原号商确认结果"
 		}
@@ -98,6 +110,10 @@ func (s *AccountRefillService) routedQuote(ctx context.Context, state *accountRe
 	if time.Now().Before(state.providerBackoff(provider)) {
 		return nil, "", invalidManualRefill(refillProviderName(provider) + " 正在退避")
 	}
+	if provider == refillProviderFendudu {
+		q, err := s.fenduduManualQuote(ctx, state, plan, persist)
+		return q, state.Fendudu.ConnectionID, err
+	}
 	if provider == refillProviderMuze {
 		return s.singleMuzeQuote(ctx, state, plan, false, persist)
 	}
@@ -110,6 +126,9 @@ func (s *AccountRefillService) routedQuote(ctx context.Context, state *accountRe
 }
 
 func (s *AccountRefillService) submitRefillReservation(ctx context.Context, state *accountRefillState, j *AccountRefillJob, token string, persist func() error) error {
+	if j.Provider == refillProviderFendudu {
+		return s.advanceFenduduJob(ctx, state, j, time.Now(), persist)
+	}
 	if j.Provider == refillProvider558669 {
 		return s.advance558669(ctx, state, j, persist)
 	}
@@ -122,12 +141,17 @@ func (s *AccountRefillService) submitRefillReservation(ctx context.Context, stat
 // A documented refusal to supply a plan is distinct from a failed HTTP read or
 // local reservations. Only the former can drive stock-based supplier failover.
 type refillSupplyUnavailable struct {
+	stock bool
 	*ManualAccountRefillValidationError
 }
 
 func (e *refillSupplyUnavailable) Unwrap() error { return e.ManualAccountRefillValidationError }
 func supplyUnavailable(message string) error {
-	return &refillSupplyUnavailable{&ManualAccountRefillValidationError{Message: message}}
+	return &refillSupplyUnavailable{ManualAccountRefillValidationError: &ManualAccountRefillValidationError{Message: message}}
+}
+
+func refillStockUnavailable(message string) error {
+	return &refillSupplyUnavailable{stock: true, ManualAccountRefillValidationError: &ManualAccountRefillValidationError{Message: message}}
 }
 
 type refillSupplyShortage struct {
@@ -140,6 +164,9 @@ type refillSupplyShortage struct {
 }
 
 func (s *AccountRefillService) automaticPrimaryQuote(ctx context.Context, state *accountRefillState, primary, plan string, persist func() error) (*RefillQuote, string, error) {
+	if primary == refillProviderFendudu {
+		return s.routedQuote(ctx, state, primary, plan, persist)
+	}
 	if primary == refillProviderMuze {
 		return s.routedQuote(ctx, state, refillProviderMuze, plan, persist)
 	}
@@ -179,12 +206,15 @@ func (s *AccountRefillService) automaticPrimaryQuote(ctx context.Context, state 
 		}
 		return q, "", nil
 	}
-	return nil, "", supplyUnavailable("1208 所选补号套餐暂不可用")
+	return nil, "", refillStockUnavailable("1208 所选补号套餐暂不可用")
 }
 
 func (s *AccountRefillService) automaticQuote(ctx context.Context, state *accountRefillState, route refillRoute, now time.Time, persist func() error) (*RefillQuote, string, bool, error) {
 	primary, plan := route.provider, route.plan
 	q, connection, err := s.automaticPrimaryQuote(ctx, state, primary, plan, persist)
+	if emergencyErr := s.checkRefillStock(ctx, state, err); emergencyErr != nil {
+		return nil, "", false, emergencyErr
+	}
 	rule := state.Config.MuzeFallback
 	if state.Config.backupProvider(primary) == primary {
 		return q, connection, false, err
@@ -228,7 +258,7 @@ func (s *AccountRefillService) automaticQuote(ctx context.Context, state *accoun
 			return nil, "", false, errors.New("等待在途备用订单完成")
 		}
 	}
-	q, connection, err = s.routedQuote(ctx, state, state.Config.backupProvider(primary), "pro20x", persist)
+	q, connection, err = s.routedQuote(ctx, state, state.Config.backupProvider(primary), state.Config.backupPlan(), persist)
 	return q, connection, true, err
 }
 func (j AccountRefillJob) isBackup() bool { return j.FallbackForJobID != "" || j.SupplyFallback }
@@ -243,6 +273,33 @@ func (c AccountRefillConfig) backupProvider(primary string) string {
 	return otherRefillProvider(primary)
 }
 
+func (c AccountRefillConfig) backupPlan() string {
+	if c.MuzeFallback != nil && c.MuzeFallback.Plan != "" {
+		return c.MuzeFallback.Plan
+	}
+	return "pro20x"
+}
+
+func validateRefillFallbackPlans(c AccountRefillConfig) error {
+	if c.MuzeFallback == nil {
+		return nil
+	}
+	providers := []string{c.automaticProvider()}
+	if c.RotationEnabled {
+		cursor := 0
+		for _, step := range c.Rotation {
+			providers = append(providers, refillNextRoute(c, cursor).provider)
+			cursor += step.Count
+		}
+	}
+	for _, primary := range providers {
+		if !validRefillProviderPlan(c.backupProvider(primary), c.backupPlan()) {
+			return errors.New("备用套餐不适用于所选号商，请选择对应套餐；混合轮转可指定固定备用号商")
+		}
+	}
+	return nil
+}
+
 func validateRefillFallbackConnections(c AccountRefillConfig, state *accountRefillState) error {
 	if !c.MuzeFallback.enabled() {
 		return nil
@@ -255,8 +312,11 @@ func validateRefillFallbackConnections(c AccountRefillConfig, state *accountRefi
 	}
 	for _, p := range providers {
 		for _, selected := range []string{p, c.backupProvider(p)} {
-			configured := selected == refillProviderMuze && state.Muze.EncryptedToken != "" || selected == refillProvider558669 && state.Supplier558669.EncryptedToken != "" || selected == "" && state.EncryptedToken != ""
+			configured := selected == refillProviderFendudu && state.Fendudu.EncryptedToken != "" || selected == refillProviderMuze && state.Muze.EncryptedToken != "" || selected == refillProvider558669 && state.Supplier558669.EncryptedToken != "" || selected == "" && state.EncryptedToken != ""
 			if !configured {
+				if selected == refillProviderFendudu {
+					return errors.New("请先保存粉嘟嘟连接设置")
+				}
 				if selected == refillProviderMuze {
 					return errors.New("启用备用补号前请先保存muze连接设置")
 				}

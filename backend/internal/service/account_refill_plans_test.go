@@ -56,7 +56,7 @@ func TestRefillDynamicPlanConfigurationAndProviderBoundaries(t *testing.T) {
 		c.PlanImportConcurrency = map[string]int{plan: 85}
 		c.PlanQuotaThresholds = map[string]AccountRefillQuotaThreshold{plan: {MinRemaining5h: 10}}
 		require.NoError(t, c.Validate())
-		for _, provider := range []string{refillProviderMuze, refillProvider558669} {
+		for _, provider := range []string{refillProvider558669} {
 			c.PrimaryProvider = provider
 			require.Error(t, c.Validate(), "do not broaden other supplier protocols")
 			c.PrimaryProvider = "1208"
@@ -65,7 +65,7 @@ func TestRefillDynamicPlanConfigurationAndProviderBoundaries(t *testing.T) {
 			c.Rotation[0].Provider = "1208"
 		}
 	}
-	for _, plan := range []string{"", "../pro50x", "pro50x/other", "pro50x\n", "pro 50x", strings.Repeat("a", 129)} {
+	for _, plan := range []string{"", "../pro50x", "pro50x/other", "pro50x\n", "pro 50x", "__proto__", "constructor", "prototype", strings.Repeat("a", 129)} {
 		c := refillTestConfig()
 		c.Plan = plan
 		require.Error(t, c.Validate())
@@ -159,7 +159,7 @@ func TestRefillDynamicPlanQuotaAndTimeoutRetainIdentity(t *testing.T) {
 	a := refillTestAccount(now.Add(time.Hour))
 	a.Extra = map[string]any{"refill_plan": plan}
 	require.Equal(t, plan, refillAccountPlan(&a, nil))
-	require.Equal(t, 25.0, refillQuotaThreshold(c, refillAccountPlan(&a, nil)).MinRemaining5h)
+	require.Equal(t, 25.0, refillQuotaThreshold(c, refillAccountPlan(&a, nil), false).MinRemaining5h)
 	a.Extra["refill_plan"] = "pro_20x"
 	require.Equal(t, "pro_20x", refillAccountPlan(&a, nil), "supplier IDs must not be rewritten as credential aliases")
 	a.Extra = map[string]any{"refill_job_id": "delivered"}

@@ -26,6 +26,7 @@ export interface AccountRiskConfig {
   rate_limit_429_threshold: number
   enabled: boolean
   notify_enabled: boolean
+  capacity_enabled: boolean
   capacity_notify_only: boolean
   probe_enabled: boolean
   probe_scope: 'single' | 'all'

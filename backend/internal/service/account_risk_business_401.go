@@ -192,6 +192,9 @@ func (r *Account401Reporter) enqueue(ctx context.Context, groupID int64, target 
 	for {
 		queued := false
 		err := r.store.Update(persist, func(state *AccountRiskState, tx AccountRiskScheduling) error {
+			if riskAPIFallbackID(state, target.AccountID) || riskAPIFallbackID(state, target.OwnerID) {
+				return nil
+			}
 			for id, rule := range state.Rules {
 				if rule == nil || !rule.Config.Notify401Enabled || !slices.Contains(ids, id) {
 					continue
@@ -234,6 +237,24 @@ func (s *AccountTestService) observeTest401(ctx context.Context, account *Accoun
 	if status == http.StatusUnauthorized && riskProbeForContext(ctx) == nil {
 		s.openaiGatewayService.reporter401().observe(ctx, risk401RequestGroup(ctx), account, status, source)
 	}
+}
+
+// Observe after the normal error-body consumer has read the upstream rejection.
+// Headers alone cannot distinguish credential failures from wrapped concurrency.
+func (s *AccountTestService) observeTest401Response(ctx context.Context, account *Account, resp *http.Response, source string) {
+	if resp == nil || account == nil || account.Platform != PlatformOpenAI || resp.StatusCode < 400 {
+		return
+	}
+	status := resp.StatusCode
+	observe := func(body []byte) {
+		resp.StatusCode = openAIConcurrentRequestStatus(status, body)
+		s.observeTest401(ctx, account, resp.StatusCode, source)
+	}
+	if resp.Body == nil {
+		observe(nil)
+		return
+	}
+	resp.Body = &riskErrorBody{ReadCloser: resp.Body, observe: observe}
 }
 
 func (s *AccountTestService) observeTest401Frame(c *gin.Context, account *Account, raw string) {
@@ -304,6 +325,9 @@ func (o *upstreamResponseModelObserver) observe401Frame(payload []byte, eventTyp
 }
 
 func explicitStreamStatus(payload []byte) int {
+	if isOpenAIConcurrentRequestLimit(payload) {
+		return http.StatusServiceUnavailable
+	}
 	for _, path := range openAIStreamErrorStatusPaths {
 		v := gjson.GetBytes(payload, path)
 		if v.Type != gjson.Number && v.Type != gjson.String {

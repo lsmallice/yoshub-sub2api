@@ -182,7 +182,7 @@ func (p *openAIWSConnPool) reserveSmartWSDial(ctx context.Context, req openAIWSA
 		accountID = req.Account.ID
 	}
 	g.mu.Lock()
-	if g.conns >= c.MaxConnsGlobal || g.dialing >= c.MaxConcurrentHandshakes || g.accounts[accountID] >= p.effectiveMaxConnsByAccount(req.Account) {
+	if g.conns >= c.MaxConnsGlobal || g.dialing >= c.MaxConcurrentHandshakes || g.accounts[accountID] >= p.effectiveMaxConnsForRequest(&req) {
 		g.mu.Unlock()
 		p.smartMetrics.capacityRejected.Add(1)
 		return nil, nil, errSmartWSCapacity

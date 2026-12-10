@@ -214,11 +214,12 @@ type AdminGroup struct {
 }
 
 type Account struct {
-	ID       int64   `json:"id"`
-	Name     string  `json:"name"`
-	Notes    *string `json:"notes"`
-	Platform string  `json:"platform"`
-	Type     string  `json:"type"`
+	IPv6Rotation *service.AccountIPv6RotationState `json:"ipv6_rotation,omitempty"`
+	ID           int64                             `json:"id"`
+	Name         string                            `json:"name"`
+	Notes        *string                           `json:"notes"`
+	Platform     string                            `json:"platform"`
+	Type         string                            `json:"type"`
 	// Credentials 经 RedactCredentials 处理后只含非敏感子键；敏感 token / api_key / 私钥
 	// 的存在性通过 CredentialsStatus（has_<key>）暴露，原始值不返回前端。
 	Credentials             map[string]any                 `json:"credentials"`
@@ -716,6 +717,9 @@ type AdminUsageLog struct {
 	UpstreamRequestID *string `json:"upstream_request_id,omitempty"`
 	// BillingTier 计费层级标签（per_request/image 模式）
 	BillingTier *string `json:"billing_tier,omitempty"`
+
+	// UpstreamServiceTier is only exposed to administrators.
+	UpstreamServiceTier *string `json:"upstream_service_tier,omitempty"`
 
 	// AccountRateMultiplier 账号计费倍率快照（nil 表示按 1.0 处理）
 	AccountRateMultiplier *float64 `json:"account_rate_multiplier"`

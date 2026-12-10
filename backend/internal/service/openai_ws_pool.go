@@ -68,9 +68,10 @@ func (e *openAIWSDialError) Unwrap() error {
 }
 
 type openAIWSAcquireRequest struct {
-	Account *Account
-	WSURL   string
-	Headers http.Header
+	RefillGroupID int64
+	Account       *Account
+	WSURL         string
+	Headers       http.Header
 	// HeadersFactory is evaluated inside dialConn. It exists so credentials
 	// whose authorization is per-dial (Agent Identity) are never cached in
 	// lastAcquire or delayed prewarm state.
@@ -907,6 +908,7 @@ type openAIWSPoolMetrics struct {
 }
 
 type openAIWSConnPool struct {
+	concurrency       *ConcurrencyService
 	onHandshakeStatus func(context.Context, *Account, int, []byte)
 	cfg               *config.Config
 	// 通过接口解耦底层 WS 客户端实现，默认使用 coder/websocket。
@@ -1149,7 +1151,7 @@ func (p *openAIWSConnPool) runBackgroundCleanupSweep(now time.Time) {
 		maxConns := p.maxConnsHardCap()
 		ap.mu.Lock()
 		if ap.lastAcquire != nil && ap.lastAcquire.Account != nil {
-			maxConns = p.effectiveMaxConnsByAccount(ap.lastAcquire.Account)
+			maxConns = p.effectiveMaxConnsForRequest(ap.lastAcquire)
 		}
 		evicted := p.cleanupAccountLocked(ap, now, maxConns)
 		ap.lastCleanupAt = now
@@ -1232,7 +1234,7 @@ retryAcquire:
 	accountID := req.Account.ID
 	compatibility := openAIWSAcquireCompatibility(req)
 	routingAffinity := normalizeOpenAIWSRoutingAffinity(req.Headers)
-	effectiveMaxConns := p.effectiveMaxConnsByAccount(req.Account)
+	effectiveMaxConns := p.effectiveMaxConnsForRequest(&req)
 	if effectiveMaxConns <= 0 {
 		return nil, errOpenAIWSConnQueueFull
 	}
@@ -1950,7 +1952,7 @@ func (p *openAIWSConnPool) ensureTargetIdleAsync(accountID int64) {
 	}
 	effectiveMaxConns := p.maxConnsHardCap()
 	if ap.lastAcquire != nil && ap.lastAcquire.Account != nil {
-		effectiveMaxConns = p.effectiveMaxConnsByAccount(ap.lastAcquire.Account)
+		effectiveMaxConns = p.effectiveMaxConnsForRequest(ap.lastAcquire)
 	}
 	target := p.targetConnCountLocked(ap, effectiveMaxConns)
 	current := len(ap.conns) + ap.creating
@@ -2069,7 +2071,7 @@ func (p *openAIWSConnPool) prewarmConns(accountID int64, req openAIWSAcquireRequ
 			conn.close()
 			continue
 		}
-		if len(ap.conns) >= p.effectiveMaxConnsByAccount(req.Account) {
+		if len(ap.conns) >= p.effectiveMaxConnsForRequest(&req) {
 			ap.signalChangedLocked()
 			ap.mu.Unlock()
 			conn.close()
@@ -2260,6 +2262,7 @@ func (p *openAIWSConnPool) dialConn(ctx context.Context, req openAIWSAcquireRequ
 	if limited, ok := conn.(interface{ SetReadLimit(int64) }); ok {
 		limited.SetReadLimit(p.upstreamFrameLimit())
 	}
+	recordOpenAIWSUpstreamMessageLimit(req.Account.ID, handshakeHeaders)
 	id := p.nextConnID(req.Account.ID)
 	pooledConn := newOpenAIWSConn(id, req.Account.ID, conn, handshakeHeaders, releaseConn)
 	owned = false
@@ -2328,6 +2331,10 @@ func (p *openAIWSConnPool) maxConnsFactorByAccount(account *Account) float64 {
 		}
 	}
 	return 1.0
+}
+
+func (p *openAIWSConnPool) effectiveMaxConnsForRequest(req *openAIWSAcquireRequest) int {
+	return p.effectiveMaxConnsByAccount(p.concurrency.refillTransportAccount(req.RefillGroupID, req.Account))
 }
 
 func (p *openAIWSConnPool) effectiveMaxConnsByAccount(account *Account) int {

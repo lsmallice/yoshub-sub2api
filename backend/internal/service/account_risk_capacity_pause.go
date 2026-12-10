@@ -112,7 +112,7 @@ func (s *AccountRiskService) tickCapacityPauses(ctx context.Context, state *Acco
 	observed := make(map[int64]bool)
 	for id, p := range state.CapacityPauses {
 		r := state.Rules[p.GroupID]
-		if r == nil || !r.Config.Enabled || r.Config.CapacityNotifyOnly || r.Revision != p.Revision {
+		if r == nil || !r.Config.Enabled || !r.Config.CapacityEnabled || riskAPIFallbackID(state, id) || r.Config.CapacityNotifyOnly || r.Revision != p.Revision {
 			delete(state.CapacityPauses, id) // Configuration changes never turn accounts back on.
 			continue
 		}
@@ -184,7 +184,7 @@ func (s *AccountRiskService) tickCapacityPauses(ctx context.Context, state *Acco
 func (s *AccountRiskService) finishCapacityPause(ctx context.Context, state *AccountRiskState, scheduling AccountRiskScheduling, job *accountRiskJob, result AccountRiskProbeResult, probeErr error, now time.Time) error {
 	p := state.CapacityPauses[job.account.ID]
 	r := state.Rules[job.pending.GroupID]
-	if p == nil || p.Token != job.pauseToken || r == nil || !r.Config.Enabled || r.Config.CapacityNotifyOnly || r.Revision != job.pending.Revision {
+	if p == nil || p.Token != job.pauseToken || r == nil || !r.Config.Enabled || !r.Config.CapacityEnabled || IsAccountRiskAPIFallback(state, &job.account) || r.Config.CapacityNotifyOnly || r.Revision != job.pending.Revision {
 		return nil
 	}
 	o := &r.Observation

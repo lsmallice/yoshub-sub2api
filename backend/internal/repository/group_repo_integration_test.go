@@ -1085,7 +1085,7 @@ func (s *GroupRepoSuite) TestListWithFilters_ActiveAccountCount_LessThanTotal() 
 }
 
 // TestListWithFilters_RateLimitedAccountCount 验证临时受限账号不会计入可用账号数。
-// rate_limit / overload / temp_unschedulable 都会让账号退出当前调度池，
+// rate_limit / overload 和非 OAuth 的 temp_unschedulable 会让账号退出当前调度池，
 // 因此 ActiveAccountCount 必须与真实调度查询口径一致。
 func (s *GroupRepoSuite) TestListWithFilters_RateLimitedAccountCount() {
 	g := &service.Group{
@@ -1119,8 +1119,14 @@ func (s *GroupRepoSuite) TestListWithFilters_RateLimitedAccountCount() {
 	var tempUnschedulableID int64
 	s.Require().NoError(scanSingleRow(s.ctx, s.tx,
 		"INSERT INTO accounts (name, platform, type, temp_unschedulable_until) VALUES ($1, $2, $3, NOW() + INTERVAL '1 hour') RETURNING id",
-		[]any{"acc-temp-unschedulable", service.PlatformAnthropic, service.AccountTypeOAuth},
+		[]any{"acc-temp-unschedulable", service.PlatformAnthropic, service.AccountTypeAPIKey},
 		&tempUnschedulableID))
+
+	var oauthTempAllowedID int64
+	s.Require().NoError(scanSingleRow(s.ctx, s.tx,
+		"INSERT INTO accounts (name, platform, type, temp_unschedulable_until) VALUES ($1, $2, $3, NOW() + INTERVAL '1 hour') RETURNING id",
+		[]any{"acc-oauth-temp-allowed", service.PlatformAnthropic, service.AccountTypeOAuth},
+		&oauthTempAllowedID))
 
 	var expiredID int64
 	s.Require().NoError(scanSingleRow(s.ctx, s.tx,
@@ -1148,6 +1154,10 @@ func (s *GroupRepoSuite) TestListWithFilters_RateLimitedAccountCount() {
 		"INSERT INTO account_groups (account_id, group_id, priority, created_at) VALUES ($1, $2, $3, NOW())",
 		expiredID, g.ID, 5)
 	s.Require().NoError(err)
+	_, err = s.tx.ExecContext(s.ctx,
+		"INSERT INTO account_groups (account_id, group_id, priority, created_at) VALUES ($1, $2, $3, NOW())",
+		oauthTempAllowedID, g.ID, 6)
+	s.Require().NoError(err)
 
 	isExclusive := false
 	groups, _, err := s.repo.ListWithFilters(s.ctx,
@@ -1163,8 +1173,8 @@ func (s *GroupRepoSuite) TestListWithFilters_RateLimitedAccountCount() {
 		}
 	}
 	s.Require().NotNil(found, "created group must appear in ListWithFilters result")
-	s.Assert().Equal(int64(5), found.AccountCount, "AccountCount must include all linked accounts")
-	s.Assert().Equal(int64(1), found.ActiveAccountCount, "ActiveAccountCount must include only currently schedulable accounts")
+	s.Assert().Equal(int64(6), found.AccountCount, "AccountCount must include all linked accounts")
+	s.Assert().Equal(int64(2), found.ActiveAccountCount, "ActiveAccountCount must include the OAuth account with a legacy temporary pause")
 	s.Assert().Equal(int64(3), found.RateLimitedAccountCount, "RateLimitedAccountCount must include temporarily limited accounts")
 
 	total, active, err := s.repo.GetAccountCount(s.ctx, g.ID)

@@ -85,6 +85,17 @@ func (s *accountAutoFastStore) Update(ctx context.Context, fn func(*service.Acco
 	before, _ := json.Marshal(state)
 	changed := []int64{}
 	apply := func(groupID int64, a *service.Account, enabled bool) (bool, error) {
+		if groupID != 0 && a.Platform == service.PlatformOpenAI && a.Type == service.AccountTypeAPIKey && !a.IsShadow() {
+			// Recheck after evaluation: a different worker may have just selected
+			// this API as the backup. Lock settings before accounts, like risk edits.
+			policy, err := readRiskAPIFallbackPolicy(ctx, tx, true)
+			if err != nil {
+				return false, err
+			}
+			if service.IsAccountRiskAPIFallback(policy, a) {
+				return false, nil
+			}
+		}
 		patch, err := json.Marshal(map[string]bool{service.OpenAIForceFastExtraKey: enabled})
 		if err != nil {
 			return false, err

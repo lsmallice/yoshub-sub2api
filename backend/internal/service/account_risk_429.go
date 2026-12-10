@@ -92,6 +92,9 @@ func (s *AccountRiskService) handleRiskBurst(ctx context.Context, account *Accou
 	if err != nil {
 		return false, err
 	}
+	if IsAccountRiskAPIFallback(state, account) {
+		return false, nil
+	}
 	ids := make([]int64, 0, len(state.Rules))
 	for id := range state.Rules {
 		ids = append(ids, id)
@@ -131,6 +134,9 @@ func (s *AccountRiskService) handleRiskBurst(ctx context.Context, account *Accou
 		var applied bool
 		err = s.store.Update(ctx, func(currentState *AccountRiskState, scheduling AccountRiskScheduling) error {
 			scheduling = s.fallbackBeforeRiskStop(ctx, currentState, scheduling, now)
+			if IsAccountRiskAPIFallback(currentState, account) {
+				return nil
+			}
 			currentRule := currentState.Rules[id]
 			if currentRule == nil || currentRule.Revision != r.Revision || riskBurstEpoch(currentRule, account.ID, reduce) != epoch {
 				return nil

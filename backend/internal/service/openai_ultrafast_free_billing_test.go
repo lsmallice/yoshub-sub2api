@@ -38,14 +38,14 @@ func TestOpenAIUltrafastPricingKeepsGroupFreeAcceleration(t *testing.T) {
 				})
 				require.NoError(t, err)
 				require.NotNil(t, usageRepo.lastLog)
-				require.Equal(t, tier, *usageRepo.lastLog.ServiceTier)
+				require.Equal(t, tier, *usageRepo.lastLog.UpstreamServiceTier)
 				standard := 100*inputPrice + 50*outputPrice
-				require.InDelta(t, standard*6, usageRepo.lastLog.TotalCost, 1e-10, "official model cost keeps the 6x tier")
 				charged := standard * 6 * 0.5
 				if free {
 					charged = standard * 0.5
 				}
 				require.InDelta(t, charged, usageRepo.lastLog.ActualCost, 1e-10)
+				require.InDelta(t, charged/0.5, usageRepo.lastLog.TotalCost, 1e-10)
 				require.Equal(t, 1, userRepo.deductCalls)
 				require.InDelta(t, charged, userRepo.lastAmount, 1e-10, "deducted balance matches the group policy")
 			})

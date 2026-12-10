@@ -1,6 +1,9 @@
 # Request error contract with the main gateway
 
-Baseline: King production `.4`, commit `203aaf05b59dbec777fec15f387116019cb8d492`.
+Upstream PR baseline: `v0.2.27-yoshub.82`, commit
+`4fae9b9b2` on `yoshub/production`. This ports the request-error changes from
+the separately deployed `0.2.26-yoshub.69-ai2jarvis.5` branch, preserving the
+newer upstream concurrent-request normalization and requested service tiers.
 This patch does not change WS connection timeouts, pool limits or reconnect policy.
 
 Known request-validation failures retain HTTP/semantic status 400 and
@@ -19,6 +22,13 @@ account. They bypass scheduler failure scores, API-key health failure counters
 and custom request-error pause rules. Account authentication, rate limits,
 capacity failures and explicit protocol repair attempts keep their existing
 policies. Partial usage is retained for the existing billing owner.
+
+For ordinary HTTP streaming Responses, an explicit encrypted-reasoning rejection
+before output, tool activity or usage may remove reasoning ciphertext and retry
+once on the same account. Readable history and other ciphertext are preserved.
+Native WS, passthrough, background and previous-response continuations are excluded.
+The retry clears the rejected attempt's error classification; its own final
+response determines whether the result is a request error or an upstream failure.
 
 ## Validation
 

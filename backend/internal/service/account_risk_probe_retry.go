@@ -70,19 +70,18 @@ func (s *AccountRiskService) runProbe429Attempts(ctx context.Context, job *accou
 	}
 	var result AccountRiskProbeResult
 	for attempt := 0; attempt < attempts; attempt++ {
-		if attempt > 0 {
-			// The operator explicitly chooses immediate retries for this probe.
-			// Do not add a backoff or carry the count into another scheduled run.
-			// A retry must still belong to the same enabled rule and account.
-			if readErr := s.validateProbeReservation(ctx, job); readErr != nil {
-				return result, readErr
-			}
-		}
 		if err = ctx.Err(); err != nil {
 			return result, err
 		}
 		// Recheck after acquiring the slot, including the first wire attempt.
-		account, readErr := s.probeAccount(ctx, job, time.Now())
+		state, readErr := s.store.Read(ctx)
+		if readErr != nil {
+			return AccountRiskProbeResult{}, readErr
+		}
+		if readErr := validateRiskProbeReservation(state, job, time.Now()); readErr != nil {
+			return AccountRiskProbeResult{}, readErr
+		}
+		account, readErr := s.probeAccount(ctx, job, time.Now(), state)
 		if readErr != nil {
 			return AccountRiskProbeResult{}, readErr
 		}

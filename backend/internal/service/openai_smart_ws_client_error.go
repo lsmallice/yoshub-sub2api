@@ -11,6 +11,8 @@ import (
 // Keep the protocol envelope (including terminal usage) on the client-facing
 // copy. Retry, scheduling and billing still classify the original response.
 func smartWSClientError(c *gin.Context, account *Account, status int, body []byte) (int, []byte) {
+	status = openAIConcurrentRequestStatus(status, body)
+	body = openAIConcurrentRequestClientBody(body)
 	if isOpenAIDeterministicRequestError(status, body) {
 		markOpenAIRequestError(c, status, body)
 		body, _ = normalizeOpenAIRequestError(body)
@@ -134,14 +136,21 @@ func smartWSClientError(c *gin.Context, account *Account, status int, body []byt
 	return publicStatus, result
 }
 
-func smartWSClientFrame(c *gin.Context, a *Account, payload []byte) []byte {
+func smartWSClientFrame(c *gin.Context, a *Account, payload []byte, resolvedEventTypes ...string) []byte {
 	if a == nil || a.Platform != PlatformOpenAI {
 		return payload
 	}
 	typ := gjson.GetBytes(payload, "type").Str
+	if typ == "" && len(resolvedEventTypes) > 0 {
+		typ = strings.TrimSpace(resolvedEventTypes[0])
+	}
 	if typ != "error" && typ != "response.failed" {
 		return payload
 	}
+	// SSE may carry its event name only on the event: line. Normalize this
+	// client-facing copy so the same allowlist also covers HTTP fallback frames.
+	// The original response remains available for policy evidence and billing.
+	payload = []byte(openAICompatPayloadWithEventType(string(payload), typ))
 	_, out := smartWSClientError(c, a, openAIHTTPWSEventErrorStatus(payload), payload)
 	return out
 }

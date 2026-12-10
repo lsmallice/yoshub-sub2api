@@ -1,9 +1,11 @@
 package service
 
+import "strings"
+
 // Plan IDs are opaque supplier identifiers. Availability and price are checked
 // against the current catalog before reserving or submitting an order.
 func validRefillPlanID(plan string) bool {
-	if len(plan) == 0 || len(plan) > 128 {
+	if len(plan) == 0 || len(plan) > 128 || plan == "constructor" || plan == "prototype" {
 		return false
 	}
 	for i, ch := range plan {
@@ -18,10 +20,9 @@ func validRefillPlanID(plan string) bool {
 	return true
 }
 
-func validRefillPlanForProvider(provider, plan string) bool {
-	if provider == "" || provider == "1208" {
-		return validRefillPlanID(plan)
-	}
-	// These adapters still map their own products to the two existing tiers.
-	return (provider == refillProviderMuze || provider == refillProvider558669) && (plan == "pro5x" || plan == "pro20x")
+// Shared overrides accept catalog IDs from every supplier, including dotted
+// 1208 IDs, while rejecting reserved map keys and credential-shaped values.
+func validRefillPlanSetting(plan string) bool {
+	return (validRefillPlanID(plan) || validFenduduPlan(plan)) &&
+		!fenduduAPIKeyPattern.MatchString(plan) && !strings.HasPrefix(strings.ToLower(plan), "tk_")
 }

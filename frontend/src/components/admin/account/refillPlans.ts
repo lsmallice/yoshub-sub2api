@@ -1,6 +1,6 @@
 import type { RefillCatalog } from '@/api/admin/accountRefill'
 
-export const isRefillPlanID = (plan: unknown): plan is string => typeof plan === 'string' && /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$/.test(plan)
+export const isRefillPlanID = (plan: unknown): plan is string => typeof plan === 'string' && /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$/.test(plan) && !['constructor', 'prototype'].includes(plan)
 
 export function refillPlanLabel(plan: string) {
   return /^pro\d+x$/i.test(plan) ? `Pro${plan.slice(3)}` : plan

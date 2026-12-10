@@ -68,7 +68,7 @@ describe("groupsReasoningEffort", () => {
     }
   });
 
-  it("hydrates supported rows and drops stale custom values", () => {
+  it("preserves custom request values when reopening and saving mappings", () => {
     const rows = reasoningEffortMappingsToRows(
       [
         { from: " max ", to: " xhigh " },
@@ -80,6 +80,7 @@ describe("groupsReasoningEffort", () => {
     expect(rows).toHaveLength(1);
     expect(reasoningEffortMappingsToAPI(rows)).toEqual([
       { from: "max", to: "xhigh" },
+      { from: "ultra", to: "high" },
     ]);
   });
 
@@ -104,7 +105,7 @@ describe("groupsReasoningEffort", () => {
     expect(normalizeReasoningEffortForPlatform("openai", "none")).toBe("");
   });
 
-  it("hydrates and validates deny only as a mapping target", () => {
+  it("supports deny targets and treats deny sources as custom request text", () => {
     const rows = reasoningEffortMappingsToRows(
       [{ from: " xhigh ", to: " DENY " }],
       "openai",
@@ -117,15 +118,13 @@ describe("groupsReasoningEffort", () => {
       reasoningEffortMappingDeny,
     );
     expect(normalizeReasoningEffortForPlatform("openai", "deny")).toBe("");
-    expect(normalizeReasoningEffortSourceForPlatform("openai", "deny")).toBe("");
+    expect(normalizeReasoningEffortSourceForPlatform("openai", "deny")).toBe("deny");
 
     const invalidSource = createReasoningEffortMappingRow({
       from: "deny",
       to: "low",
     });
-    expect(validateReasoningEffortMappings([invalidSource], "openai")).toEqual({
-      [invalidSource.pairs[0].id]: { from: "unsupportedFrom" },
-    });
+    expect(validateReasoningEffortMappings([invalidSource], "openai")).toEqual({});
   });
 
   it("hydrates model scoped mappings", () => {
@@ -320,10 +319,30 @@ describe("groupsReasoningEffort", () => {
     ]);
   });
 
-  it("rejects custom mappings", () => {
-    const row = createReasoningEffortMappingRow({ from: "ultra", to: "high" });
-    expect(validateReasoningEffortMappings([row], "openai")).toEqual({
-      [row.pairs[0].id]: { from: "unsupportedFrom" },
+  it("accepts custom sources but keeps targets restricted", () => {
+    for (const platform of ["openai", "anthropic", "composite"] as const) {
+      const row = createReasoningEffortMappingRow({ from: "hight", to: "high" });
+      expect(validateReasoningEffortMappings([row], platform)).toEqual({});
+      expect(normalizeReasoningEffortSourceForPlatform(platform, " HIGHT ")).toBe("hight");
+      row.pairs[0].to = "hight";
+      expect(validateReasoningEffortMappings([row], platform)).toEqual({
+        [row.pairs[0].id]: { to: "unsupportedTo" },
+      });
+    }
+  });
+
+  it("validates custom source limits and canonical duplicate aliases", () => {
+    for (const from of ["x".repeat(65), "bad\u0000value", "bad\nvalue"]) {
+      const row = createReasoningEffortMappingRow({ from, to: "high" });
+      expect(validateReasoningEffortMappings([row])).toEqual({
+        [row.pairs[0].id]: { from: "unsupportedFrom" },
+      });
+    }
+    const row = createReasoningEffortMappingRow({ from: "x-high", to: "high" });
+    row.pairs.push(createReasoningEffortMappingPair({ from: "xhigh", to: "low" }));
+    expect(validateReasoningEffortMappings([row])).toEqual({
+      [row.pairs[0].id]: { from: "duplicateFrom" },
+      [row.pairs[1].id]: { from: "duplicateFrom" },
     });
   });
 

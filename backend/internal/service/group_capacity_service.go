@@ -24,6 +24,10 @@ type GroupAccountCapacityRow struct {
 	GroupID             int64
 	AccountID           int64
 	Concurrency         int
+	Platform            string
+	Type                string
+	QuotaDimension      string
+	Credentials         map[string]any // Identity fields only; no tokens.
 	Extra               map[string]any
 	SessionWindowStart  *time.Time
 	SessionWindowEnd    *time.Time
@@ -168,13 +172,17 @@ func (s *GroupCapacityService) getGroupCapacitiesBatch(ctx context.Context, grou
 		acc := Account{
 			ID:                  row.AccountID,
 			Concurrency:         row.Concurrency,
+			Platform:            row.Platform,
+			Type:                row.Type,
+			QuotaDimension:      row.QuotaDimension,
+			Credentials:         row.Credentials,
 			Extra:               row.Extra,
 			SessionWindowStart:  row.SessionWindowStart,
 			SessionWindowEnd:    row.SessionWindowEnd,
 			SessionWindowStatus: row.SessionWindowStatus,
 		}
 
-		results[idx].ConcurrencyMax += acc.Concurrency
+		results[idx].ConcurrencyMax += s.concurrencyService.AccountSchedulingConcurrency(ctx, row.GroupID, &acc)
 
 		if maxSessions := acc.GetMaxSessions(); maxSessions > 0 {
 			results[idx].SessionsMax += maxSessions
@@ -262,7 +270,7 @@ func (s *GroupCapacityService) getGroupCapacity(ctx context.Context, groupID int
 	for i := range accounts {
 		acc := &accounts[i]
 		accountIDs = append(accountIDs, acc.ID)
-		concurrencyMax += acc.Concurrency
+		concurrencyMax += s.concurrencyService.AccountSchedulingConcurrency(ctx, groupID, acc)
 
 		if ms := acc.GetMaxSessions(); ms > 0 {
 			sessionsMax += ms

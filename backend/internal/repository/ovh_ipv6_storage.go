@@ -16,19 +16,33 @@ const ovhIPv6StorageQuery = `SELECT COUNT(*),
     COUNT(*) FILTER(WHERE state='retiring'),
     pg_table_size('yoshub_ovh_ipv6_leases'::regclass),
     pg_indexes_size('yoshub_ovh_ipv6_leases'::regclass),
-    pg_total_relation_size('yoshub_ovh_ipv6_leases'::regclass)
-    FROM yoshub_ovh_ipv6_leases`
+    pg_total_relation_size('yoshub_ovh_ipv6_leases'::regclass),
+    pg_total_relation_size('yoshub_ovh_ipv6_retirements'::regclass)
+    FROM yoshub_ovh_ipv6_leases
+    WHERE $1::text='' OR (lease_id LIKE 'backup:%')=($1='backup')`
 
 func (r *proxyRepository) GetOVHIPv6Storage(ctx context.Context) (*ovhipv6.StorageStats, error) {
+	pool := ovhipv6.SelectedPool(ctx)
+	statsDir := "OVH_IPV6_STATE_STATS_DIR"
+	if pool == ovhipv6.Backup {
+		statsDir = "OVH_IPV6_BACKUP_STATE_STATS_DIR"
+	}
 	out := &ovhipv6.StorageStats{
 		SampledAt: time.Now().UTC(),
-		Files:     ovhipv6.ReadStorageFiles(os.Getenv("OVH_IPV6_STATE_STATS_DIR")),
+		Files:     ovhipv6.ReadStorageFiles(os.Getenv(statsDir)),
 	}
 	// Neither a failed control request nor a missing mount may turn an unknown
 	// count into zero. Each source remains useful if another is unavailable.
 	controlCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	var status ovhipv6.Status
-	err := r.ipv6.Call(controlCtx, http.MethodGet, "/v1/status", nil, &status)
+	host := r.ipv6Client(pool)
+	err := host.Call(controlCtx, http.MethodGet, "/v1/status", nil, &status)
+	if err == nil && !out.Files.Available {
+		var files ovhipv6.StorageFiles
+		if host.Call(controlCtx, http.MethodGet, "/v1/storage", nil, &files) == nil && files.Configured {
+			out.Files = files
+		}
+	}
 	cancel()
 	if err != nil {
 		out.ControlError = "无法读取 IPv6 出口服务的已发放序号"
@@ -47,15 +61,15 @@ func (r *proxyRepository) GetOVHIPv6Storage(ctx context.Context) (*ovhipv6.Stora
 	}
 	dbCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
-	var rows, reserved, bound, retiring, tableBytes, indexBytes, totalBytes int64
-	err = scanSingleRow(dbCtx, r.sql, ovhIPv6StorageQuery, nil, &rows, &reserved, &bound, &retiring, &tableBytes, &indexBytes, &totalBytes)
+	var rows, reserved, bound, retiring, tableBytes, indexBytes, totalBytes, historyBytes int64
+	err = scanSingleRow(dbCtx, r.sql, ovhIPv6StorageQuery, []any{ovhipv6.PoolFilter(ctx)}, &rows, &reserved, &bound, &retiring, &tableBytes, &indexBytes, &totalBytes, &historyBytes)
 	if err != nil {
 		out.Database.Error = "无法读取 IPv6 租约表的实际占用"
 		return out, nil
 	}
 	out.Database = ovhipv6.StorageDatabase{
 		Available: true, Rows: &rows, Reserved: &reserved, Bound: &bound, Retiring: &retiring,
-		TableBytes: &tableBytes, IndexBytes: &indexBytes, TotalBytes: &totalBytes,
+		TableBytes: &tableBytes, IndexBytes: &indexBytes, TotalBytes: &totalBytes, HistoryBytes: &historyBytes,
 	}
 	return out, nil
 }

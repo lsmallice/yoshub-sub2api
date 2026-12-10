@@ -132,7 +132,7 @@ func TestOpenAIWSHTTPBridge422LogPrivacy(t *testing.T) {
 				request := []byte(`{"type":"response.create","model":"gpt-5.1","stream":true,"input":"hello"}`)
 				var frames []string
 				_, err := svc.proxyOpenAIWSHTTPBridgeTurn(context.Background(), c, account, "test-token", request, len(request),
-					"gpt-5.1", "", "", "", "", 1, func(p []byte) error { frames = append(frames, string(p)); return nil })
+					"gpt-5.1", "", "", "", "", 1, nil, func(p []byte) error { frames = append(frames, string(p)); return nil })
 				require.Error(t, err)
 				require.Len(t, up.requests, 1)
 				require.Len(t, frames, 1)

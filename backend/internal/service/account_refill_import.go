@@ -15,6 +15,9 @@ func (s *AccountRefillService) refillDeliveryInput(ctx context.Context, j *Accou
 // Such input must never pass through the normal account activation path.
 func (s *AccountRefillService) buildRefillDeliveryInput(ctx context.Context, j *AccountRefillJob, delivery *RefillDelivery, allowExpired bool) (*CreateAccountInput, error) {
 	pushTime := time.Now()
+	if err := j.DeliveryConfig.IPv6Rotation.validate(); err != nil {
+		return nil, err
+	}
 	healthDuration := j.DeliveryConfig.ExpiryMode == "health_duration"
 	if healthDuration && (j.DeliveryConfig.HealthDurationMinutes < 1 || j.DeliveryConfig.HealthDurationMinutes > 525600) {
 		return nil, errors.New("健康时长须为 1–525600 的整数分钟")
@@ -51,8 +54,12 @@ func (s *AccountRefillService) buildRefillDeliveryInput(ctx context.Context, j *
 	extra := map[string]any{"same_account_retry_count": j.DeliveryConfig.sameAccountRetryCount(), "refill_job_id": j.ID, "refill_supplier_id": j.SupplierID, "import_source": "llmrefund_api",
 		"refill_plan":            j.Plan,
 		"codex_fingerprint_mode": j.DeliveryConfig.FingerprintMode, "openai_oauth_responses_websockets_v2_enabled": j.DeliveryConfig.WSMode != "off", "openai_oauth_responses_websockets_v2_mode": j.DeliveryConfig.WSMode}
+	if j.Provider == refillProviderFendudu {
+		extra["import_source"] = "fendudu_api"
+	}
 	if j.Provider == refillProviderMuze {
 		extra["import_source"] = "muze_api"
+		extra["refill_plan"] = j.muzeSKU()
 	}
 	if j.Provider == refillProvider558669 {
 		extra["import_source"] = "558669_api"
@@ -61,6 +68,8 @@ func (s *AccountRefillService) buildRefillDeliveryInput(ctx context.Context, j *
 	if j.DeliveryConfig.OpenAIResponsesFlattenNamespaces != nil && *j.DeliveryConfig.OpenAIResponsesFlattenNamespaces {
 		extra["openai_responses_flatten_namespaces"] = true
 	}
+	// Write false explicitly so adoption also clears a supplier's enabled default.
+	extra["codex_request_compression"] = j.DeliveryConfig.CodexRequestCompression != nil && *j.DeliveryConfig.CodexRequestCompression
 	graceMinutes := AccountImportExpiryOffsetMinutes
 	if j.ExpiryGraceMinutes != nil {
 		graceMinutes = *j.ExpiryGraceMinutes
@@ -129,6 +138,9 @@ func (s *AccountRefillService) buildRefillDeliveryInput(ctx context.Context, j *
 		GroupIDs:       j.DeliveryGroupIDs, Concurrency: j.Concurrency, Priority: j.DeliveryConfig.Priority, RateMultiplier: &j.DeliveryConfig.RateMultiplier, LoadFactor: load,
 		ExpiresAt: deadline, AutoPauseOnExpired: &autoPause, ProxyID: proxyID, InitiallyInactive: true, SkipDefaultGroupBind: true}
 
+	if !allowExpired {
+		input.IPv6Rotation = j.DeliveryConfig.IPv6Rotation
+	}
 	return input, nil
 }
 

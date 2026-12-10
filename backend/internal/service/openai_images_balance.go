@@ -72,6 +72,9 @@ func (s *OpenAIGatewayService) coolOpenAIImagesInsufficientBalance(ctx context.C
 	if s == nil || s.accountRepo == nil || account == nil {
 		return
 	}
+	if s.apiFallbackExempt(ctx, account) {
+		return
+	}
 	now := time.Now()
 	resetAt := now.Add(openAIImagesBalanceCooldown)
 	setAccountModelRateLimitSnapshot(account, openAIImageGenerationRateLimitKey, resetAt, openAIImagesBalanceRateLimitReason, now)

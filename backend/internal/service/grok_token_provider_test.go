@@ -314,7 +314,11 @@ func TestGrokTokenProviderManualTestBypassesSchedulingGate(t *testing.T) {
 
 			// Production request path keeps excluding this account.
 			_, requestErr := provider.GetAccessToken(context.Background(), account)
-			require.ErrorIs(t, requestErr, errOAuthRefreshAccountStateChanged)
+			if tt.name == "temporarily unschedulable" {
+				require.NoError(t, requestErr, "legacy OAuth temporary pause is ignored")
+			} else {
+				require.ErrorIs(t, requestErr, errOAuthRefreshAccountStateChanged)
+			}
 
 			// Manual test path returns the valid credential for probing.
 			token, err := provider.GetAccessTokenForManualTest(context.Background(), account)
@@ -455,9 +459,14 @@ func TestGrokTokenProviderRejectsIneligibleSelectedAccountBeforeWarmCache(t *tes
 
 			token, err := provider.GetAccessToken(context.Background(), account)
 
-			require.ErrorIs(t, err, errOAuthRefreshAccountStateChanged)
-			require.Empty(t, token)
-			require.Zero(t, cache.getCalls, "an ineligible selected account must be rejected before cache lookup")
+			if tt.name == "temporarily unschedulable" {
+				require.NoError(t, err)
+				require.Equal(t, "warm-cache-token", token)
+			} else {
+				require.ErrorIs(t, err, errOAuthRefreshAccountStateChanged)
+				require.Empty(t, token)
+				require.Zero(t, cache.getCalls, "an ineligible selected account must be rejected before cache lookup")
+			}
 		})
 	}
 }

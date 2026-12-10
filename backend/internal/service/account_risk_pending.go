@@ -48,16 +48,22 @@ func (s *AccountRiskService) validateProbeReservation(ctx context.Context, job *
 	if err != nil {
 		return err
 	}
+	return validateRiskProbeReservation(state, job, time.Now())
+}
+
+func validateRiskProbeReservation(state *AccountRiskState, job *accountRiskJob, now time.Time) error {
 	active := state.ActiveProbes[job.account.ID]
 	if active == nil && legacyRiskProbeActive(state) {
 		active = state.Pending
 	}
-	if active == nil || active.ID != job.pending.ID || !active.ExpiresAt.After(time.Now()) {
+	if active == nil || active.ID != job.pending.ID || !active.ExpiresAt.After(now) {
 		return errors.New("probe reservation changed")
 	}
 	r := state.Rules[job.pending.GroupID]
 	if r == nil || !r.Config.Enabled || r.Revision != job.pending.Revision ||
-		(isScheduledRiskProbe(job.pending.Kind) && !r.Config.ProbeEnabled) {
+		(isScheduledRiskProbe(job.pending.Kind) && !r.Config.ProbeEnabled) ||
+		(job.pending.Kind == accountRiskProbeCapacity && !r.Config.CapacityEnabled) ||
+		IsAccountRiskAPIFallback(state, &job.account) {
 		return errors.New("configuration changed")
 	}
 	return nil

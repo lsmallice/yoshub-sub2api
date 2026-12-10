@@ -3,20 +3,7 @@
     <div class="flex flex-wrap items-center gap-x-4 gap-y-2">
       <div class="flex items-center gap-3">
         <span class="text-sm font-medium text-gray-900 dark:text-white">{{ t('ovhIPv6.title') }}</span>
-        <button v-admin-write
-          type="button"
-          role="switch"
-          :aria-label="t('ovhIPv6.title')"
-          :aria-checked="status?.enabled ?? false"
-          :disabled="toggleDisabled"
-          :class="[
-            'relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50',
-            status?.enabled ? 'bg-primary-600' : 'bg-gray-300 dark:bg-dark-500'
-          ]"
-          @click="toggleEnabled"
-        >
-          <span :class="['inline-block h-4 w-4 rounded-full bg-white transition-transform', status?.enabled ? 'translate-x-6' : 'translate-x-1']" />
-        </button>
+        <OvhIPv6Switch :label="t('ovhIPv6.title')" :enabled="status?.enabled ?? false" :disabled="toggleDisabled" @toggle="toggleEnabled" />
         <span class="text-xs text-gray-500 dark:text-gray-400" aria-live="polite">{{ stateLabel }}</span>
       </div>
       <div v-if="status?.configured" class="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-xs text-gray-500 dark:text-gray-400">
@@ -55,6 +42,7 @@ import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ovhIPv6API, type OvhIPv6Status } from '@/api/admin/ovhIPv6'
 import Icon from '@/components/icons/Icon.vue'
+import OvhIPv6Switch from './OvhIPv6Switch.vue'
 import OvhIPv6BackupControl from './OvhIPv6BackupControl.vue'
 import OvhIPv6StorageDialog from './OvhIPv6StorageDialog.vue'
 import { extractApiErrorMessage } from '@/utils/apiError'

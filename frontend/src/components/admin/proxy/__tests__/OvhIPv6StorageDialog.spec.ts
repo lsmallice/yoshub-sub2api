@@ -21,7 +21,7 @@ function response(): OvhIPv6StorageStats {
   }
 }
 function open(show = true) {
-  return mount(OvhIPv6StorageDialog, { props: { show }, global: { stubs: { BaseDialog: { template: '<div><slot/><slot name="footer"/></div>' }, Icon: true } } })
+  return mount(OvhIPv6StorageDialog, { props: { show }, global: { stubs: { BaseDialog: { template: '<div><slot/><slot name="footer"/></div>' }, Icon: true, OvhIPv6RecentHistory: true } } })
 }
 beforeEach(() => { vi.clearAllMocks(); getStorage.mockResolvedValue(response()) })
 
@@ -34,7 +34,7 @@ describe('OVH IPv6 storage observations', () => {
     expect(wrapper.get('[data-testid="ipv6-database-bytes"]').text()).toContain('24,576 B')
     expect(wrapper.text()).toContain('counter.guard.json')
     expect(wrapper.text()).toContain('ovhIPv6.storage.rangeHint')
-    expect(getStorage).toHaveBeenCalledWith(expect.any(AbortSignal))
+    expect(getStorage).toHaveBeenCalledWith(expect.any(AbortSignal), 'primary')
   })
 
   it('keeps unknown storage distinct from zero and retains the available issued boundary', async () => {

@@ -5,6 +5,9 @@ import { defineComponent } from 'vue'
 import AccountsView from '../AccountsView.vue'
 import AccountActionMenu from '@/components/admin/account/AccountActionMenu.vue'
 import AccountTableActions from '@/components/admin/account/AccountTableActions.vue'
+import AccountCapacityCell from '@/components/account/AccountCapacityCell.vue'
+import AccountTableFilters from '@/components/admin/account/AccountTableFilters.vue'
+import { accountSchedulingAPI } from '@/api/admin/accountScheduling'
 
 const {
   listAccounts,
@@ -86,6 +89,7 @@ const DataTableStub = defineComponent({
         <slot v-if="columns.some(column => column.key === 'force_fast')" name="cell-force_fast" :row="row" />
         <slot name="cell-name" :row="row" :value="row.name" />
         <slot name="cell-groups" :row="row" />
+        <slot name="cell-capacity" :row="row" />
         <slot name="cell-usage" :row="row" />
         <slot name="cell-actions" :row="row" />
       </div></template>
@@ -179,6 +183,7 @@ const fullAccount = {
 describe('admin AccountsView lite account list', () => {
   beforeEach(() => {
     localStorage.clear()
+    vi.mocked(accountSchedulingAPI.metadata).mockReset().mockResolvedValue([])
     listAccounts.mockReset().mockResolvedValue({ items: [listRow], total: 1, page: 1, page_size: 20, pages: 1 })
     listWithEtag.mockReset().mockResolvedValue({ notModified: true, etag: 'compact-etag', data: null })
     getById.mockReset().mockResolvedValue(fullAccount)
@@ -556,6 +561,42 @@ describe('admin AccountsView lite account list', () => {
       expect.objectContaining({ lite: '1' }),
       expect.objectContaining({ etag: null })
     )
+    wrapper.unmount()
+  })
+
+  it('refreshes emergency capacity when the account-list ETag is unchanged', async () => {
+    vi.useFakeTimers()
+    vi.spyOn(document, 'hidden', 'get').mockReturnValue(false)
+    localStorage.setItem('account-auto-refresh', JSON.stringify({ enabled: true, interval_seconds: 5 }))
+    const metadata = vi.mocked(accountSchedulingAPI.metadata)
+    const base = { account_id: 42, source_expires_at: null, source_expiry_origin: '', effective_expires_at: null, grace_minutes: 0, manual_priority: null }
+    metadata.mockResolvedValue([{ ...base, capacity: { normal_concurrency: 100, effective_concurrency: 120,
+      emergency_groups: [{ group_id: 7, concurrency: 120, effective_concurrency: 120 }] } }])
+    const wrapper = mountView()
+    await flushPromises()
+    expect(wrapper.getComponent(AccountCapacityCell).props('capacity')?.effective_concurrency).toBe(120)
+    const previousCalls = metadata.mock.calls.length
+    metadata.mockResolvedValue([{ ...base, capacity: { normal_concurrency: 100, effective_concurrency: 100 } }])
+    await vi.advanceTimersByTimeAsync(6000)
+    await flushPromises()
+    expect(listWithEtag).toHaveBeenCalledTimes(1)
+    expect(metadata.mock.calls.length).toBeGreaterThan(previousCalls)
+    expect(wrapper.getComponent(AccountCapacityCell).props('capacity')?.effective_concurrency).toBe(100)
+    expect(wrapper.getComponent(AccountCapacityCell).props('capacity')?.emergency_groups).toBeUndefined()
+    wrapper.unmount()
+  })
+
+  it('requests capacity for the selected group and resets to all groups', async () => {
+    const wrapper = mountView()
+    await flushPromises()
+    const metadata = vi.mocked(accountSchedulingAPI.metadata)
+    expect(metadata).toHaveBeenLastCalledWith([42], undefined, 0)
+    wrapper.getComponent(AccountTableFilters).vm.$emit('update:filters', { group: '7' })
+    await flushPromises()
+    expect(metadata).toHaveBeenLastCalledWith([42], undefined, 7)
+    wrapper.getComponent(AccountTableFilters).vm.$emit('update:filters', { group: '' })
+    await flushPromises()
+    expect(metadata).toHaveBeenLastCalledWith([42], undefined, 0)
     wrapper.unmount()
   })
 

@@ -16,6 +16,7 @@ import (
 )
 
 type accountRefillAccounts interface {
+	ListAllWithFilters(context.Context, string, string, string, string, int64, string) ([]Account, error)
 	ListByGroup(context.Context, int64) ([]Account, error)
 	GetByIDs(context.Context, []int64) ([]*Account, error)
 	FindByExtraField(context.Context, string, any) ([]Account, error)
@@ -56,6 +57,7 @@ type AccountRefillService struct {
 	proxies        accountRefillProxies
 	provider       RefillProvider
 	provider558669 RefillProvider
+	fendudu        fenduduProvider
 	muze           muzeProvider
 	stop           chan struct{}
 	cancel         context.CancelFunc
@@ -69,7 +71,15 @@ func NewAccountRefillService(store AccountRefillStore, encryptor SecretEncryptor
 func (s *AccountRefillService) Start() {
 	ctx, stop := context.WithCancel(context.Background())
 	s.cancel = stop
+	startup, cancel := context.WithTimeout(ctx, 3*time.Second)
+	s.restoreRefillEmergencies(startup)
+	cancel()
 	s.calendarWake = make(chan struct{}, 1)
+	s.wg.Add(1)
+	go func() {
+		defer s.wg.Done()
+		s.runAccountIPv6Rotations(ctx)
+	}()
 	s.wg.Add(1)
 	go func() {
 		defer s.wg.Done()
@@ -125,10 +135,12 @@ func (s *AccountRefillService) Stop() {
 }
 
 type AccountRefillView struct {
+	EmergencySince            *time.Time                                  `json:"emergency_since"`
 	Supplier558669            Refill558669View                            `json:"supplier_558669"`
 	MuzeFallbackStatus        AccountRefillMuzeFallbackStatus             `json:"muze_fallback_status"`
 	WorkdayCalendar           *AccountRefillCalendarView                  `json:"workday_calendar,omitempty"`
 	DailyScheduleStatuses     map[string]AccountRefillDailyScheduleStatus `json:"daily_schedule_statuses,omitempty"`
+	Fendudu                   FenduduRefillView                           `json:"fendudu"`
 	Muze                      MuzeRefillView                              `json:"muze"`
 	DailyScheduleStatus       AccountRefillDailyScheduleStatus            `json:"daily_schedule_status"`
 	Rules                     []AccountRefillRuleSummary                  `json:"rules"`
@@ -192,7 +204,14 @@ func (s *AccountRefillService) View(ctx context.Context) (*AccountRefillView, er
 	if err != nil {
 		return nil, err
 	}
-	return &AccountRefillView{DailyScheduleStatuses: state.DailyScheduleStatuses, Muze: state.Muze.view(), DailyScheduleStatus: state.DailyScheduleStatus, WebhookConfigured: state.EncryptedWebhook != "", QQSecretConfigured: state.EncryptedQQSecret != "", NotificationStatus: state.NotificationStatus, Config: state.Config, Revision: state.Revision, TokenConfigured: state.EncryptedToken != "", Key: state.Key, Wallet: state.Wallet, LeaseSyncAt: state.LeaseSyncAt, LeaseSyncMessage: state.LeaseSyncMessage,
+	if state.Config.EmergencyConcurrency == nil {
+		state.Config.EmergencyConcurrency = &RefillEmergencyConfig{Limit: state.Config.ImportConcurrency}
+	}
+	var since *time.Time
+	if state.Emergency != nil {
+		since = &state.Emergency.Since
+	}
+	return &AccountRefillView{EmergencySince: since, DailyScheduleStatuses: state.DailyScheduleStatuses, Muze: state.Muze.view(), Fendudu: state.Fendudu.view(), DailyScheduleStatus: state.DailyScheduleStatus, WebhookConfigured: state.EncryptedWebhook != "", QQSecretConfigured: state.EncryptedQQSecret != "", NotificationStatus: state.NotificationStatus, Config: state.Config, Revision: state.Revision, TokenConfigured: state.EncryptedToken != "", Key: state.Key, Wallet: state.Wallet, LeaseSyncAt: state.LeaseSyncAt, LeaseSyncMessage: state.LeaseSyncMessage,
 		Catalog: state.Catalog, CatalogAt: state.CatalogAt, IdentityAt: state.IdentityAt, Jobs: refillJobsForDisplay(state.Jobs), Evaluation: state.Evaluation,
 		Daily: daily, NextCheckAt: state.NextCheckAt, NextIntervalAt: state.NextIntervalAt, Message: state.Message, ImportExpiryOffsetMinutes: state.Config.ImportExpiryGraceMinutes,
 		Rules: rules, RotationCursor: state.RotationCursor, NextPlan: nextRefillPurchasePlan(&state), NextProvider: refillPublicProvider(nextRefillPurchaseRoute(&state).provider), WorkdayCalendar: state.WorkdayCalendar.view(),
@@ -270,6 +289,9 @@ func (s *AccountRefillService) ConfigureWithNotificationSecrets(ctx context.Cont
 			return errors.New("配置已被其他页面修改，请刷新后再保存")
 		}
 		// Older clients omit this optional setting when saving unrelated changes.
+		if c.Delivery.IPv6Rotation == nil {
+			c.Delivery.IPv6Rotation = state.Config.Delivery.IPv6Rotation
+		}
 		if c.Notifications.MuzeRemaining == nil {
 			c.Notifications.MuzeRemaining = state.Config.Notifications.MuzeRemaining
 		}
@@ -401,6 +423,9 @@ func (s *AccountRefillService) ConfigureWithNotificationSecrets(ctx context.Cont
 			state.Catalog = nil
 			state.CatalogAt = nil
 		}
+		if c.needsAutomaticProvider(refillProviderFendudu) && state.Fendudu.EncryptedToken == "" {
+			return errors.New("请先配置粉嘟嘟对接码")
+		}
 		if c.needsAutomaticProvider(refillProviderMuze) && state.Muze.EncryptedToken == "" {
 			return errors.New("请先配置 Muze API Key")
 		}
@@ -424,6 +449,15 @@ func (s *AccountRefillService) ConfigureWithNotificationSecrets(ctx context.Cont
 			enabled := *state.Config.ForecastEnabled
 			c.ForecastEnabled = &enabled
 		}
+		if c.EmergencyConcurrency == nil {
+			c.EmergencyConcurrency = state.Config.EmergencyConcurrency
+		}
+		if state.Emergency != nil && c.EmergencyConcurrency != nil && *c.EmergencyConcurrency != *state.Config.EmergencyConcurrency {
+			state.EmergencyGeneration++
+			if !c.EmergencyConcurrency.Enabled {
+				state.Emergency = nil
+			}
+		}
 		if c.ImmediateFailureRetry == nil && state.Config.ImmediateFailureRetry != nil {
 			enabled := *state.Config.ImmediateFailureRetry
 			c.ImmediateFailureRetry = &enabled
@@ -439,6 +473,14 @@ func (s *AccountRefillService) ConfigureWithNotificationSecrets(ctx context.Cont
 		}
 		if c.MuzeFallback == nil {
 			c.MuzeFallback = state.Config.MuzeFallback
+		} else if c.MuzeFallback.Plan == "" && state.Config.MuzeFallback != nil && c.MuzeFallback.Provider == state.Config.MuzeFallback.Provider {
+			// Older clients omit the new field when saving unrelated settings.
+			fallback := *c.MuzeFallback
+			fallback.Plan = state.Config.MuzeFallback.Plan
+			c.MuzeFallback = &fallback
+		}
+		if err := validateRefillFallbackPlans(c); err != nil {
+			return err
 		}
 		if c.Supplier558669 == nil {
 			c.Supplier558669 = state.Config.Supplier558669
@@ -447,7 +489,7 @@ func (s *AccountRefillService) ConfigureWithNotificationSecrets(ctx context.Cont
 			return err
 		}
 		roleChanged := c.automaticProvider() != state.Config.automaticProvider()
-		backupChanged := c.backupProvider(c.automaticProvider()) != state.Config.backupProvider(state.Config.automaticProvider())
+		backupChanged := c.backupProvider(c.automaticProvider()) != state.Config.backupProvider(state.Config.automaticProvider()) || c.backupPlan() != state.Config.backupPlan()
 		if roleChanged || backupChanged || !c.MuzeFallback.enabled() || !slices.Equal(c.Rotation, state.Config.Rotation) || c.RotationEnabled != state.Config.RotationEnabled {
 			state.MuzeFallback.Shortage = nil
 		}
@@ -467,6 +509,10 @@ func (s *AccountRefillService) ConfigureWithNotificationSecrets(ctx context.Cont
 			enabled := *state.Config.Delivery.OpenAIResponsesFlattenNamespaces
 			c.Delivery.OpenAIResponsesFlattenNamespaces = &enabled
 		}
+		if c.Delivery.CodexRequestCompression == nil && state.Config.Delivery.CodexRequestCompression != nil {
+			enabled := *state.Config.Delivery.CodexRequestCompression
+			c.Delivery.CodexRequestCompression = &enabled
+		}
 		configureRefillDailySchedule(&state, c, time.Now())
 		state.Config = c
 		reconcileRefillFailureReplacements(&state)
@@ -476,7 +522,7 @@ func (s *AccountRefillService) ConfigureWithNotificationSecrets(ctx context.Cont
 		state.LeaseSyncAt = nil
 		state.DemandSince = nil
 		state.Message = "配置已保存"
-		return saveRefillState(&state, save)
+		return s.saveRefillRuntime(&state, save)
 	})
 }
 
@@ -518,6 +564,8 @@ func (s *AccountRefillService) evaluate(ctx context.Context, state *accountRefil
 		}
 	}
 	loadInput := make([]AccountWithConcurrency, 0, len(accounts))
+	// Refill demand and its continuous observations always use normal account
+	// capacity. Temporary admission overrides must never hide a refill shortage.
 	for _, a := range accounts {
 		if a.IsOpenAIOAuth() && !a.IsShadow() {
 			loadInput = append(loadInput, AccountWithConcurrency{ID: a.ID, MaxConcurrency: a.Concurrency})
@@ -548,7 +596,12 @@ func (s *AccountRefillService) run(ctx context.Context, preview bool) error {
 			return nil
 		}
 		now := time.Now()
-		persist := func() error { return saveRefillState(&state, save) }
+		persist := func() error { return s.saveRefillRuntime(&state, save) }
+		if !preview {
+			if err := s.recoverRefillEmergency(ctx, &state, persist); err != nil {
+				return err
+			}
+		}
 		var timeoutNotice *refillTimeoutNotice
 		defer func() {
 			if !preview && runErr == nil {
@@ -580,6 +633,14 @@ func (s *AccountRefillService) run(ctx context.Context, preview bool) error {
 			// Daily purchases are independent of normal monitoring, time windows
 			// and supplier review. Reserve the entire batch atomically first.
 			if reserved, err := s.runRefillDailySchedule(ctx, &state, now, persist); err != nil || reserved {
+				return err
+			}
+		}
+		if err := s.refreshFenduduProducts(ctx, &state, now, preview, persist); err != nil {
+			return err
+		}
+		if !preview && state.Fendudu.EncryptedToken != "" && !now.Before(state.Fendudu.RetryAt) {
+			if err := s.advanceFenduduJobs(ctx, &state, now, persist); err != nil {
 				return err
 			}
 		}
@@ -617,7 +678,7 @@ func (s *AccountRefillService) run(ctx context.Context, preview bool) error {
 		}
 		// Delivered manual orders still need lease updates when monitoring is off.
 		// Primary backoff must not postpone a Muze supplier timestamp.
-		if token != "" || state.Muze.EncryptedToken != "" {
+		if token != "" || state.Muze.EncryptedToken != "" || state.Fendudu.EncryptedToken != "" {
 			if s.syncSourceLeases(ctx, token, &state, now, preview) {
 				if err := persist(); err != nil {
 					return err
@@ -774,6 +835,9 @@ func (s *AccountRefillService) run(ctx context.Context, preview bool) error {
 			return persist()
 		}
 		orderProvider := primary
+		if orderProvider == refillProviderMuze {
+			plan = quote.Plan
+		}
 		if supplyFallback {
 			orderProvider = state.Config.backupProvider(primary)
 			plan = quote.Plan
@@ -811,12 +875,17 @@ func (s *AccountRefillService) run(ctx context.Context, preview bool) error {
 			}
 			return persist()
 		}
+		// Persist the temporary limits with the reservation, before contacting
+		// the supplier. Queuing and delivery wait time already need the headroom.
+		if err := s.enterRefillEmergency(ctx, &state); err != nil {
+			return err
+		}
 		job := AccountRefillJob{ID: uuid.NewString(), Provider: orderProvider, SupplyFallback: supplyFallback, MuzeConnectionID: connectionID, MuzeProductID: quote.muzeProductID, MuzeStudio: quote.muzeStudio, Status: "submitting", Reason: state.Evaluation.Reason, Plan: plan, Price: quote.Price, PriceVersion: quote.PriceVersion,
 			RotationGeneration: state.RotationGeneration,
 			Mode:               state.Config.Mode,
 			ReasonDetail:       accountRefillReasonDetail(state.Config, state.Evaluation),
 			ExpiryGraceMinutes: &graceMinutes,
-			GroupID:            state.Config.GroupID, Concurrency: state.Config.importConcurrencyForPlan(plan), DeliveryGroupIDs: slices.Clone(state.Config.DeliveryGroupIDs), DeliveryConfig: state.Config.Delivery,
+			GroupID:            state.Config.GroupID, Concurrency: state.Config.importConcurrencyForQuote(*quote), DeliveryGroupIDs: slices.Clone(state.Config.DeliveryGroupIDs), DeliveryConfig: state.Config.Delivery,
 			CreatedAt: now, UpdatedAt: now, NextAttemptAt: now}
 		if timeoutRetry {
 			job.TimeoutRetryOf = timeoutRetryID
@@ -824,7 +893,7 @@ func (s *AccountRefillService) run(ctx context.Context, preview bool) error {
 		}
 		if supplyFallback {
 			job.Reason = refillProviderName(orderProvider) + "自动备用补号"
-			job.ReasonDetail = refillProviderName(primary) + " 已确认暂时无法供应套餐，按分组规则从备用号商补入 Pro20x"
+			job.ReasonDetail = refillProviderName(primary) + " 已确认暂时无法供应套餐，按分组规则从备用号商补入 " + state.Config.backupPlan()
 			state.MuzeFallback.Shortage.BackupJobID = job.ID
 			if timeoutRetry {
 				for i := range state.Jobs {
@@ -844,6 +913,7 @@ func (s *AccountRefillService) run(ctx context.Context, preview bool) error {
 		if !timeoutRetry {
 			claimRefillExpiryDemand(&state, &job, replacement)
 		}
+		stampFenduduJob(&job, &state)
 		state.Jobs = append([]AccountRefillJob{job}, state.Jobs...)
 		state.Jobs = trimAccountRefillJobs(state.Jobs, now)
 		state.addRefillBudget(job)
@@ -853,9 +923,7 @@ func (s *AccountRefillService) run(ctx context.Context, preview bool) error {
 			}
 		}
 		state.LastSubmitAt = now
-		if replacement < 0 && !timeoutRetry {
-			advanceRefillRotation(&state)
-		}
+		advanceRefillRotation(&state)
 		if state.Config.Mode == "interval" && !timeoutRetry {
 			state.IntervalRemaining = refillMax(0, state.IntervalRemaining-1)
 		}
@@ -928,6 +996,7 @@ func (s *AccountRefillService) advance(ctx context.Context, token string, state 
 			j.Error = ""
 			j.FinishedAt = &now
 			completeRefillExpiryDemand(state, *j)
+			s.finishEmergencyDelivery(ctx, state, j)
 			state.Message = "新账号已导入并绑定分组"
 			if err := s.notifyRefillImported(ctx, state, j, persist); err != nil {
 				return err
@@ -999,7 +1068,9 @@ func (s *AccountRefillService) advance(ctx context.Context, token string, state 
 			u.Points = refillMax(0, u.Points-j.Price)
 			state.Usage[day] = u
 			j.BudgetReleased = true
-			markRefillFailureReplacement(state, j)
+			if err := s.confirmRefillFailure(ctx, state, j); err != nil {
+				return err
+			}
 		}
 		if err := s.notifyRefillFailed(ctx, state, j, persist); err != nil {
 			return err
@@ -1025,14 +1096,14 @@ func (s *AccountRefillService) Retry(ctx context.Context, id string) error {
 			if j.ID != id {
 				continue
 			}
-			if j.Provider == retiredRefillProvider {
+			if j.legacyFendudu() {
 				return errors.New("旧号商订单仅供核对历史记录")
 			}
 			if !slices.Contains([]string{"blocked", "import_failed"}, j.Status) {
 				return errors.New("此任务无需人工重试")
 			}
-			if j.Provider == refillProviderMuze && j.SupplierID == "" && j.SubmissionStartedAt != nil {
-				return errors.New("muze下单结果未确认，请关联原订单，或确认未受理后释放；不能重复下单")
+			if (j.Provider == refillProviderMuze || j.Provider == refillProviderFendudu) && j.SupplierID == "" && j.SubmissionStartedAt != nil {
+				return errors.New("号商下单结果未确认，请关联原订单，或确认未受理后释放；不能重复下单")
 			}
 			j.Status = "submitting"
 			if j.SupplierID != "" {
@@ -1097,7 +1168,7 @@ func (s *AccountRefillService) importDelivery(ctx context.Context, token string,
 			input.ProxyMode = j.DeliveryConfig.ProxyMode
 			account, err = creator.CreateAccountWithProxySelection(ovhipv6.ForRefillRule(ctx, j.GroupID), input)
 		} else {
-			account, err = s.admin.CreateAccount(ctx, input)
+			account, err = s.admin.CreateAccount(ovhipv6.ForRefillRule(ctx, j.GroupID), input)
 		}
 		if err != nil {
 			return err
@@ -1125,28 +1196,30 @@ func (s *AccountRefillService) finishRefillImport(ctx context.Context, accountID
 
 func (s *AccountRefillService) selectProxy(ctx context.Context, d AccountRefillDeliveryConfig) (*int64, error) {
 	if d.allocatesProxyAtSave() && d.ProxyMode != "random" {
-		r, ok := s.proxies.(OVHIPv6Admin)
+		r, ok := s.proxies.(interface {
+			GetOVHIPv6ForAllocation(context.Context) (*ovhipv6.Status, error)
+		})
 		if !ok {
 			return nil, errors.New("OVH IPv6 出口服务不可用")
 		}
-		pools := []ovhipv6.Pool{ovhipv6.Primary}
-		switch d.ProxyMode {
-		case "ovh_ipv6_backup":
-			pools = []ovhipv6.Pool{ovhipv6.Backup}
-		case "ovh_ipv6_next":
-			pools = append(pools, ovhipv6.Backup)
-		}
-		for _, pool := range pools {
-			status, err := r.GetOVHIPv6(ovhipv6.WithPool(ctx, pool))
+		if d.ProxyMode == "ovh_ipv6_backup" || d.ProxyMode == "ovh_ipv6_next" {
+			status, err := r.GetOVHIPv6ForAllocation(ovhipv6.WithPool(ctx, ovhipv6.Backup))
 			if err != nil {
 				return nil, err
 			}
-			if status == nil || !status.Configured || !status.Available {
+			if status == nil || (status.Enabled && (!status.Configured || !status.Available)) {
 				return nil, errors.New("OVH IPv6 出口服务未就绪，暂停新增补号")
 			}
-			if pool == ovhipv6.Backup && !status.Enabled {
-				return nil, errors.New("备用池自动分配已关闭")
+			if status.Enabled && d.ProxyMode == "ovh_ipv6_backup" {
+				return nil, nil
 			}
+		}
+		status, err := r.GetOVHIPv6ForAllocation(ovhipv6.WithPool(ctx, ovhipv6.Primary))
+		if err != nil {
+			return nil, err
+		}
+		if status == nil || !status.Configured || !status.Available {
+			return nil, errors.New("OVH IPv6 出口服务未就绪，暂停新增补号")
 		}
 		return nil, nil
 	}
@@ -1201,7 +1274,7 @@ func (s *AccountRefillService) DismissRejected(ctx context.Context, id string) e
 			if j.ID != id {
 				continue
 			}
-			if j.Status == "blocked" && j.Provider == retiredRefillProvider {
+			if j.Status == "blocked" && j.legacyFendudu() {
 				now := time.Now()
 				j.Status = "dismissed"
 				j.FinishedAt = &now

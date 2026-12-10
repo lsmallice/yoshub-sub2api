@@ -154,12 +154,10 @@ func TestAccountSchedulingThresholdStopHonorsOverrideAndCooldown(t *testing.T) {
 			stored, err := repo.GetByID(ctx, account.ID)
 			require.NoError(t, err)
 			require.Equal(t, kind == "disabled" || kind == "platform-default" || kind == "identity-mismatch", stored.Schedulable)
-			if kind == "error-cooldown" {
-				require.NotNil(t, stored.TempUnschedulableUntil)
-				require.Equal(t, "unrelated upstream failure", stored.TempUnschedulableReason)
-			} else {
-				require.Nil(t, stored.TempUnschedulableUntil)
-			}
+			// OAuth ignores temporary error pauses; quota thresholds still independently
+			// control the persistent schedulable switch asserted above.
+			require.Nil(t, stored.TempUnschedulableUntil)
+			require.Empty(t, stored.TempUnschedulableReason)
 		})
 	}
 }

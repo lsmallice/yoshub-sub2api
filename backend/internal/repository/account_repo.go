@@ -774,6 +774,7 @@ func lockAndMergeAccountProbeExtra(
 	account.Extra = extra
 	service.MergeLockedAccountExpiry(ctx, account, locked)
 	account.Extra = service.PreserveAccountRefillIdentity(locked.Extra, account.Extra)
+	service.MergeLockedAccountConcurrency(ctx, account, locked)
 	service.MergeLockedOpenAIPrivacy(ctx, account, locked)
 	extra = account.Extra
 	if !service.HasManualSchedulingPriorityWrite(ctx) {
@@ -2164,6 +2165,10 @@ func (r *accountRepository) ListSchedulableCapacityByGroupIDs(ctx context.Contex
 					GroupID:             groupID,
 					AccountID:           acc.ID,
 					Concurrency:         acc.Concurrency,
+					Platform:            acc.Platform,
+					Type:                acc.Type,
+					QuotaDimension:      acc.QuotaDimension,
+					Credentials:         capacityIdentityCredentials(acc.Credentials),
 					Extra:               copyJSONMap(acc.Extra),
 					SessionWindowStart:  acc.SessionWindowStart,
 					SessionWindowEnd:    acc.SessionWindowEnd,
@@ -2179,6 +2184,17 @@ func (r *accountRepository) ListSchedulableCapacityByGroupIDs(ctx context.Contex
 			ag.group_id,
 			a.id AS account_id,
 			a.concurrency,
+			a.platform,
+			a.type,
+			COALESCE(a.quota_dimension, ''),
+			jsonb_build_object(
+				'email', a.credentials->'email',
+				'chatgpt_account_id', a.credentials->'chatgpt_account_id',
+				'workspace_id', a.credentials->'workspace_id',
+				'chatgpt_workspace_id', a.credentials->'chatgpt_workspace_id',
+				'organization_id', a.credentials->'organization_id',
+				'org_id', a.credentials->'org_id'
+			)::text AS identity_credentials,
 			COALESCE(a.extra, '{}'::jsonb)::text AS extra,
 			a.session_window_start,
 			a.session_window_end,
@@ -2204,15 +2220,23 @@ func (r *accountRepository) ListSchedulableCapacityByGroupIDs(ctx context.Contex
 	for rows.Next() {
 		var row service.GroupAccountCapacityRow
 		var extraRaw string
+		var identityRaw string
 		if err := rows.Scan(
 			&row.GroupID,
 			&row.AccountID,
 			&row.Concurrency,
+			&row.Platform,
+			&row.Type,
+			&row.QuotaDimension,
+			&identityRaw,
 			&extraRaw,
 			&row.SessionWindowStart,
 			&row.SessionWindowEnd,
 			&row.SessionWindowStatus,
 		); err != nil {
+			return nil, err
+		}
+		if err := json.Unmarshal([]byte(identityRaw), &row.Credentials); err != nil {
 			return nil, err
 		}
 		if extraRaw != "" && extraRaw != "null" {
@@ -2228,6 +2252,16 @@ func (r *accountRepository) ListSchedulableCapacityByGroupIDs(ctx context.Contex
 		return nil, err
 	}
 	return out, nil
+}
+
+func capacityIdentityCredentials(credentials map[string]any) map[string]any {
+	identity := make(map[string]any, 6)
+	for _, key := range []string{"email", "chatgpt_account_id", "workspace_id", "chatgpt_workspace_id", "organization_id", "org_id"} {
+		if value, ok := credentials[key]; ok {
+			identity[key] = value
+		}
+	}
+	return identity
 }
 
 func (r *accountRepository) ListSchedulableByPlatform(ctx context.Context, platform string) ([]service.Account, error) {
@@ -3179,6 +3213,7 @@ func (r *accountRepository) BulkUpdate(ctx context.Context, ids []int64, updates
 	args := make([]any, 0, 8)
 
 	idx := 1
+	concurrencyPlaceholder := ""
 	ollamaProxyIdentityChanged := ""
 	if updates.Name != nil {
 		setClauses = append(setClauses, "name = $"+itoa(idx))
@@ -3199,6 +3234,7 @@ func (r *accountRepository) BulkUpdate(ctx context.Context, ids []int64, updates
 		}
 	}
 	if updates.Concurrency != nil {
+		concurrencyPlaceholder = "$" + itoa(idx)
 		setClauses = append(setClauses, "concurrency = $"+itoa(idx))
 		args = append(args, *updates.Concurrency)
 		idx++
@@ -3246,7 +3282,15 @@ func (r *accountRepository) BulkUpdate(ctx context.Context, ids []int64, updates
 			return 0, err
 		}
 		credentialPlaceholder = "$" + itoa(idx)
-		setClauses = append(setClauses, "credentials = COALESCE(credentials, '{}'::jsonb) || "+credentialPlaceholder+"::jsonb")
+		credExpr := "COALESCE(credentials, '{}'::jsonb) || " + credentialPlaceholder + "::jsonb"
+		if rawBase, hasBase := updates.Credentials["base_url"].(string); hasBase && strings.TrimSpace(rawBase) != "" {
+			if _, hasAPIBaseURLs := updates.Credentials["api_base_urls"]; !hasAPIBaseURLs {
+				baseExpr := "btrim(" + credentialPlaceholder + "::jsonb ->> 'base_url')"
+				anthropicBaseExpr := "COALESCE(NULLIF(regexp_replace(" + baseExpr + ", '/v1/?$', ''), ''), " + baseExpr + ")"
+				credExpr = "CASE WHEN platform = 'ollama_cloud' AND jsonb_typeof(credentials -> 'api_base_urls') = 'object' THEN (" + credExpr + ") || jsonb_build_object('api_base_urls', jsonb_build_object('chat_completions', " + baseExpr + ", 'responses', " + baseExpr + ", 'anthropic', " + anthropicBaseExpr + ")) ELSE " + credExpr + " END"
+			}
+		}
+		setClauses = append(setClauses, "credentials = "+credExpr)
 		args = append(args, payload)
 		idx++
 	}
@@ -3257,8 +3301,8 @@ func (r *accountRepository) BulkUpdate(ctx context.Context, ids []int64, updates
 	}
 	if _, ok := updates.Credentials["base_url"]; ok {
 		ollamaGroupIdentityChanges = append(ollamaGroupIdentityChanges,
-			"NOT ("+ollamaCloudBaseURLMatchesSQL("credentials ->> 'base_url'")+
-				" AND "+ollamaCloudBaseURLMatchesSQL(credentialPlaceholder+"::jsonb ->> 'base_url'")+")")
+			"COALESCE(NOT ("+ollamaCloudBaseURLMatchesSQL("credentials ->> 'base_url'")+
+				" AND "+ollamaCloudBaseURLMatchesSQL(credentialPlaceholder+"::jsonb ->> 'base_url'")+"), true)")
 	}
 
 	// OpenCode Go 身份清理与 Ollama 同范式但更精确：仅当旧行按新谓词属于 OpenCode
@@ -3293,10 +3337,12 @@ func (r *accountRepository) BulkUpdate(ctx context.Context, ids []int64, updates
 				" AND COALESCE(btrim("+credentialPlaceholder+"::jsonb ->> 'account_mode') <> 'zen', true) IS NOT TRUE")
 	}
 
-	if updates.Schedulable != nil || len(updates.Extra) > 0 || len(ollamaGroupIdentityChanges) > 0 || len(opencodeGroupIdentityChanges) > 0 || ollamaProxyIdentityChanged != "" || updates.EnsureCodexFingerprintSeed {
+	if updates.Schedulable != nil || updates.Concurrency != nil || len(updates.Extra) > 0 || len(ollamaGroupIdentityChanges) > 0 || len(opencodeGroupIdentityChanges) > 0 || ollamaProxyIdentityChanged != "" || updates.EnsureCodexFingerprintSeed {
 		extraExpression := "COALESCE(extra, '{}'::jsonb)"
 		if len(updates.Extra) > 0 {
-			payload, err := json.Marshal(updates.Extra)
+			bulkExtra := copyJSONMap(updates.Extra)
+			delete(bulkExtra, service.AccountRiskConcurrencyLimitExtraKey)
+			payload, err := json.Marshal(bulkExtra)
 			if err != nil {
 				return 0, err
 			}
@@ -3378,6 +3424,11 @@ func (r *accountRepository) BulkUpdate(ctx context.Context, ids []int64, updates
 		}
 		if updates.Schedulable != nil {
 			extraExpression = "(" + extraExpression + ") - 'yoshub_risk_capacity_pause'"
+		}
+		if updates.Concurrency != nil {
+			// Bulk edits explicitly own the cap. Increasing it releases a prior
+			// risk reduction; same/lower values preserve the protected limit.
+			extraExpression = "CASE WHEN " + concurrencyPlaceholder + "<=0 OR " + concurrencyPlaceholder + ">concurrency THEN (" + extraExpression + ")-'yoshub_risk_concurrency_limit' WHEN extra ? 'yoshub_risk_concurrency_limit' THEN (" + extraExpression + ") || jsonb_build_object('yoshub_risk_concurrency_limit'," + concurrencyPlaceholder + "::int) ELSE " + extraExpression + " END"
 		}
 		setClauses = append(setClauses, "extra = "+extraExpression)
 	}

@@ -159,7 +159,7 @@ func (s *ContentModerationService) saveConfigWithIPv6(ctx context.Context, previ
 	s.moderationProxyMu.Lock()
 	s.moderationProxyCache = nil
 	s.moderationProxyMu.Unlock()
-	return s.engineConfigView(cfg), nil
+	return s.engineConfigViewWithContext(ctx, cfg)
 }
 
 func (s *ContentModerationService) rejectSharedModerationIPv6(ctx context.Context, id int64) error {

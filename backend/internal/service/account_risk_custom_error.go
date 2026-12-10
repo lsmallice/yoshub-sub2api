@@ -138,7 +138,7 @@ func (s *OpenAIGatewayService) customRiskStream(ctx context.Context, a *Account)
 		if len(rules) == 0 {
 			return
 		}
-		status, message := explicitStreamStatus(payload), riskErrorText(payload, true)
+		status, message := explicitStreamStatus(payload), riskErrorText(openAIConcurrentRequestClientBody(payload), true)
 		if status == 0 && openAIStreamCredentialAuthFailure(payload) {
 			status = http.StatusUnauthorized
 		}
@@ -153,6 +153,7 @@ func (s *OpenAIGatewayService) customRiskStream(ctx context.Context, a *Account)
 }
 
 func (s *OpenAIGatewayService) observeRiskHandshake(ctx context.Context, a *Account, status int, body []byte) {
+	status = openAIConcurrentRequestStatus(status, body)
 	observedAt := time.Now().UTC()
 	s.observeBusiness401(ctx, a, status, "WebSocket 握手")
 	if s == nil || status < 400 {
@@ -162,7 +163,7 @@ func (s *OpenAIGatewayService) observeRiskHandshake(ctx context.Context, a *Acco
 	if len(rules) == 0 {
 		return
 	}
-	msg := riskErrorText(body, false)
+	msg := riskErrorText(openAIConcurrentRequestClientBody(body), false)
 	if matchesCustomError(rules, status, msg) && !isOpenAIDeterministicRequestError(status, body) {
 		s.observeRiskBurst(ctx, a, status, msg, true, uuid.NewString(), observedAt)
 	}
@@ -174,15 +175,16 @@ func (s *OpenAIGatewayService) observeRiskHTTP(ctx context.Context, a *Account, 
 	}
 	status := resp.StatusCode
 	observedAt := time.Now().UTC()
-	s.observeBusiness401(ctx, a, status, "HTTP")
 	rules := s.accountRisk.customErrorRules(ctx, a)
-	if len(rules) == 0 {
+	if len(rules) == 0 && status != http.StatusUnauthorized {
 		return
 	}
 	observe := func(body []byte) {
-		msg := riskErrorText(body, false)
-		if matchesCustomError(rules, status, msg) && !isOpenAIDeterministicRequestError(status, body) {
-			s.observeRiskBurst(ctx, a, status, msg, true, uuid.NewString(), observedAt)
+		effectiveStatus := openAIConcurrentRequestStatus(status, body)
+		s.observeBusiness401(ctx, a, effectiveStatus, "HTTP")
+		msg := riskErrorText(openAIConcurrentRequestClientBody(body), false)
+		if matchesCustomError(rules, effectiveStatus, msg) && !isOpenAIDeterministicRequestError(effectiveStatus, body) {
+			s.observeRiskBurst(ctx, a, effectiveStatus, msg, true, uuid.NewString(), observedAt)
 		}
 	}
 	if resp.Body == nil {

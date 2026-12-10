@@ -109,8 +109,8 @@ func TestAccountReadableSnapshot_DenylistTripwire(t *testing.T) {
 	tp := reflect.TypeOf(Account{})
 	for i := 0; i < tp.NumField(); i++ {
 		f := tp.Field(i)
-		if f.PkgPath != "" {
-			continue // unexported: never marshaled by encoding/json
+		if f.PkgPath != "" || f.Tag.Get("json") == "-" {
+			continue // Unexported or explicitly omitted fields never reach encoding/json.
 		}
 		_, isStripped := stripped[f.Name]
 		_, isSafe := safeToExpose[f.Name]

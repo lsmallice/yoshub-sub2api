@@ -252,10 +252,10 @@ const selectedLabel = computed(() => {
 const selectableProxies = computed(() => props.proxies.filter(proxy => !proxy.managed_ipv6 || proxy.id === props.modelValue || (props.allowReserved && proxy.managed_ipv6_state === 'reserved')))
 
 const filteredProxies = computed(() => {
-  if (!searchQuery.value) {
+  const query = searchQuery.value.trim().toLowerCase()
+  if (!query) {
     return selectableProxies.value
   }
-  const query = searchQuery.value.toLowerCase()
   return selectableProxies.value.filter((proxy) => {
     const name = proxy.name.toLowerCase()
     const host = proxy.host.toLowerCase()

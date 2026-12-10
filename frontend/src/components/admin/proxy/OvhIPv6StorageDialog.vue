@@ -1,9 +1,10 @@
 <template>
-  <BaseDialog :show="show" :title="t('ovhIPv6.storage.title')" width="wide" @close="emit('close')">
+  <BaseDialog :show="show" :title="dialogTitle" width="wide" @close="emit('close')">
     <div class="space-y-5" :aria-busy="loading">
-      <p class="text-sm leading-relaxed text-gray-600 dark:text-gray-300">{{ t('ovhIPv6.storage.description') }}</p>
+      <p class="text-sm leading-relaxed text-gray-600 dark:text-gray-300">{{ t('ovhIPv6.storage.description', { pool: t('ovhIPv6.' + pool) }) }}</p>
       <p v-if="error" role="alert" class="rounded-lg bg-red-50 p-3 text-sm text-red-700 dark:bg-red-900/20 dark:text-red-300">{{ error }}</p>
       <p v-if="loading && !stats" role="status" class="py-8 text-center text-sm text-gray-500">{{ t('ovhIPv6.loading') }}</p>
+      <OvhIPv6RecentHistory v-if="show" :pool="pool" />
       <template v-if="stats">
         <div class="rounded-xl border border-primary-200 bg-primary-50 p-4 dark:border-primary-800 dark:bg-primary-900/20">
           <p class="break-words text-sm font-semibold text-primary-900 dark:text-primary-200" data-testid="ipv6-issued-range">{{ issuedLabel }}</p>
@@ -23,6 +24,7 @@
             <h4 class="text-sm font-semibold text-gray-900 dark:text-white">{{ t('ovhIPv6.storage.databaseTitle') }}</h4>
             <div class="mt-3 text-2xl font-semibold tabular-nums text-gray-900 dark:text-white" data-testid="ipv6-database-bytes">{{ bytes(stats.database.total_bytes) }}</div>
             <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">{{ t('ovhIPv6.storage.databaseParts', { table: bytes(stats.database.table_bytes), index: bytes(stats.database.index_bytes) }) }}</p>
+            <p v-if="stats.database.history_bytes != null" class="mt-2 text-xs">{{ t('ovhIPv6.storage.historyBytes', { bytes: bytes(stats.database.history_bytes) }) }}</p>
             <p class="mt-3 text-xs leading-relaxed text-gray-500 dark:text-gray-400">{{ t('ovhIPv6.storage.databaseHint') }}</p>
           </section>
         </div>
@@ -68,15 +70,17 @@
 <script setup lang="ts">
 import { computed, onUnmounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
+import OvhIPv6RecentHistory from './OvhIPv6RecentHistory.vue'
 import BaseDialog from '@/components/common/BaseDialog.vue'
 import Icon from '@/components/icons/Icon.vue'
-import { ovhIPv6API, type OvhIPv6StorageStats } from '@/api/admin/ovhIPv6'
+import { ovhIPv6API, type OvhIPv6StorageStats, type OvhPool } from '@/api/admin/ovhIPv6'
 import { extractApiErrorMessage } from '@/utils/apiError'
 import { formatBytes } from '@/utils/format'
 
-const props = defineProps<{ show: boolean }>()
+const props = withDefaults(defineProps<{ show: boolean, pool?: OvhPool }>(), { pool: 'primary' })
 const emit = defineEmits<{ close: [] }>()
 const { t, locale } = useI18n()
+const dialogTitle = computed(() => t('ovhIPv6.storage.dialogTitle', { pool: t('ovhIPv6.' + props.pool) }))
 const stats = ref<OvhIPv6StorageStats | null>(null)
 const loading = ref(false)
 const error = ref('')
@@ -114,7 +118,7 @@ async function loadStorage() {
   loading.value = true
   error.value = ''
   try {
-    const result = await ovhIPv6API.getStorage(request.signal)
+    const result = await ovhIPv6API.getStorage(request.signal, props.pool)
     if (controller === request && !request.signal.aborted) stats.value = result
   } catch (cause) {
     if (controller === request && !request.signal.aborted) error.value = extractApiErrorMessage(cause, t('ovhIPv6.storage.loadFailed'))

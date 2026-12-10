@@ -27,6 +27,14 @@ func (r *proxyRepository) ovhIPv6Enabled(ctx context.Context) (bool, error) {
 }
 
 func (r *proxyRepository) GetOVHIPv6(ctx context.Context) (*ovhipv6.Status, error) {
+	return r.ovhIPv6Status(ctx, false)
+}
+
+func (r *proxyRepository) GetOVHIPv6ForAllocation(ctx context.Context) (*ovhipv6.Status, error) {
+	return r.ovhIPv6Status(ctx, true)
+}
+
+func (r *proxyRepository) ovhIPv6Status(ctx context.Context, forAllocation bool) (*ovhipv6.Status, error) {
 	enabled, err := r.ovhIPv6Enabled(ctx)
 	if err != nil {
 		return nil, err
@@ -34,6 +42,9 @@ func (r *proxyRepository) GetOVHIPv6(ctx context.Context) (*ovhipv6.Status, erro
 	pool := ovhipv6.SelectedPool(ctx)
 	host := r.ipv6Client(pool)
 	s := &ovhipv6.Status{Configured: host != nil, Enabled: enabled, Issued: "0"}
+	if forAllocation && pool == ovhipv6.Backup && !enabled {
+		return s, nil
+	}
 	if host != nil {
 		if err := host.Call(ctx, http.MethodGet, "/v1/status", nil, s); err != nil {
 			s.Error = err.Error()
@@ -41,7 +52,7 @@ func (r *proxyRepository) GetOVHIPv6(ctx context.Context) (*ovhipv6.Status, erro
 		}
 		s.Configured, s.Enabled = true, enabled
 	}
-	if r.ipv6Supported {
+	if r.ipv6Supported && !forAllocation {
 		err = scanSingleRow(ctx, r.sql, `SELECT COUNT(*) FILTER(WHERE state='bound'), COUNT(*) FILTER(WHERE state='retiring') FROM yoshub_ovh_ipv6_leases WHERE (lease_id LIKE 'backup:%')=$1`, []any{pool == ovhipv6.Backup}, &s.Bound, &s.Pending)
 	}
 	return s, err

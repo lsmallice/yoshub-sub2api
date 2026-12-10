@@ -35,7 +35,8 @@ type store struct {
 	unlock      func() error
 }
 
-func openStore(dir, prefix string, initialize bool) (*store, string, diskState, error) {
+func openStore(config Config, initialize bool) (*store, string, diskState, error) {
+	dir, prefix := config.StateDir, config.Prefix
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		return nil, "", diskState{}, err
 	}
@@ -74,7 +75,7 @@ func openStore(dir, prefix string, initialize bool) (*store, string, diskState, 
 			return fail(errors.New("invalid or mismatched allocation counter"))
 		}
 		if n.Sign() > 0 {
-			if _, err := ovhipv6.Address(prefix, c.Issued); err != nil {
+			if _, err := config.address(c.Issued); err != nil {
 				return fail(err)
 			}
 		}
@@ -98,7 +99,7 @@ func openStore(dir, prefix string, initialize bool) (*store, string, diskState, 
 		if !ok || n.Sign() <= 0 || n.String() != id || l == nil || l.ID != id {
 			return fail(errors.New("invalid lease identifier"))
 		}
-		a, err := ovhipv6.Address(prefix, id)
+		a, err := config.address(id)
 		if err != nil || a.String() != l.Address || l.Username != "ovh6_"+id || len(l.Password) < 32 {
 			return fail(errors.New("invalid lease identity"))
 		}

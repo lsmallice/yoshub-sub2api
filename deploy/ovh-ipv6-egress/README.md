@@ -89,6 +89,13 @@ explicit allocation.
 
 ## Durable state and recovery
 
+To expand a routed pool, keep `prefix` as its original allocation anchor
+and configure `allocation_prefix` with the enclosing routed block. Verify
+return routing for the additional subranges first. For example, an anchor
+in the second /64 of a /56 skips the leading gateway /64. The agent keeps
+the same lease IDs, addresses and counter files across the change. It reports
+the enclosing prefix and stops when the sequence reaches its upper bound.
+
 `counter.json` and `counter.guard.json` hold the same monotonic decimal counter.
 Both are atomically replaced and fsynced before configuring a newly issued
 address. On restart the greater valid counter wins, preventing reuse after a

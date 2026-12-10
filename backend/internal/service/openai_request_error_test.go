@@ -50,6 +50,7 @@ func TestRequestErrorContractClassification(t *testing.T) {
 			{"quota", map[string]any{"type": "invalid_request_error", "code": "insufficient_quota"}, false},
 			{"model", map[string]any{"type": "invalid_request_error", "code": "model_not_found"}, false},
 			{"overload", map[string]any{"type": "invalid_request_error", "message": "Our servers are currently overloaded. Please try again later."}, false},
+			{"concurrent_limit", map[string]any{"type": "invalid_request_error", "message": "Too many concurrent requests"}, false},
 			{"transient400", map[string]any{"type": "invalid_request_error", "message": "An error occurred while processing your request"}, false},
 			{"explicit503", map[string]any{"type": "invalid_request_error", "status": 503, "message": "Error while downloading file."}, false},
 			{"unknown", map[string]any{"message": "upstream rejected request"}, false},

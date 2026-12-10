@@ -45,6 +45,8 @@ type muzeCycle struct {
 	PushProvider, PushConfigID                  string
 	AccountID, Subject, Email                   string // Sub2 row ID (if provided) and separate OpenAI account identity.
 	CreatedAt, PushedAt, RefundDueAt            string
+	PushStatus                                  string
+	RechargeComplete, PushLoginFailed           bool
 }
 
 func (c muzeCycle) expiresAt() *int64 {
@@ -66,6 +68,7 @@ type muzeWireOrder struct {
 	ConnectionID, PushProvider, At, CreatedAt, PushedAt, RefundDueAt, AccountEmail string
 	Sub2APIAccountID                                                               json.Number `json:"sub2apiAccountId"`
 	RequestIndex, RequestCount                                                     int
+	RechargeComplete, PushLoginFailed                                              bool
 	OAuth                                                                          *struct {
 		AccountID string `json:"accountId"`
 	} `json:"oauth"`
@@ -82,6 +85,7 @@ func (w muzeWireOrder) cycle() muzeCycle {
 		at = w.CreatedAt
 	}
 	c := muzeCycle{ID: w.ID, RequestID: w.RequestID, Product: w.Product, Status: w.DisplayStage, RefundPhase: w.RefundPhase, Pushed: w.PushStatus == "pushed", PushProvider: w.PushProvider, PushConfigID: w.ConnectionID, AccountID: w.Sub2APIAccountID.String(), Email: w.AccountEmail, CreatedAt: at, PushedAt: w.PushedAt, RefundDueAt: w.RefundDueAt}
+	c.PushStatus, c.RechargeComplete, c.PushLoginFailed = w.PushStatus, w.RechargeComplete, w.PushLoginFailed
 	if w.OAuth != nil {
 		c.Subject = w.OAuth.AccountID
 	}
@@ -97,6 +101,9 @@ type muzeProvider interface {
 type muzeOrderFinder interface {
 	FindOrder(context.Context, string, AccountRefillJob) (*muzeCycle, error)
 }
+type muzeReloginProvider interface {
+	Relogin(context.Context, string, string) error
+}
 type httpMuzeProvider struct {
 	client *http.Client
 	base   string
@@ -106,14 +113,23 @@ func newHTTPMuzeProvider() *httpMuzeProvider {
 	return &httpMuzeProvider{base: muzeProviderURL, client: &http.Client{Timeout: 25 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
 }
 
-// The supplier shares prepaid quota across versions of the same local tier.
-var muzeTierPattern = regexp.MustCompile(`^(pro5x|pro20x)(?:v[1-9][0-9]*)?$`)
+// Numeric Pro tiers share their allowance across versions. Opaque catalog IDs
+// remain independent; a similar name alone does not establish shared quota.
+var muzeTierPattern = regexp.MustCompile(`^(pro[1-9][0-9]*x)(?:v[1-9][0-9]*)?$`)
+
+func validMuzeProductID(product string) bool {
+	return validMuzeIdentifier(product, false) && !strings.HasPrefix(strings.ToLower(product), "tk_") &&
+		product != "__proto__" && product != "constructor" && product != "prototype"
+}
 
 func muzeTier(product string) string {
+	if !validMuzeProductID(product) {
+		return ""
+	}
 	if matches := muzeTierPattern.FindStringSubmatch(product); matches != nil {
 		return matches[1]
 	}
-	return ""
+	return product
 }
 
 func (j AccountRefillJob) muzeSKU() string {
@@ -224,7 +240,7 @@ func (p *httpMuzeProvider) Products(ctx context.Context, token string) ([]MuzePr
 	products := make([]MuzeProduct, 0, len(data.Products))
 	seen := map[string]bool{}
 	for _, r := range data.Products {
-		if !validMuzeIdentifier(r.ID, false) {
+		if !validMuzeProductID(r.ID) {
 			return nil, errors.New("muze 商品标识无效")
 		}
 		if seen[r.ID] || r.Remaining == nil || r.CardStock == nil || *r.Remaining < 0 || *r.CardStock < 0 {
@@ -233,8 +249,9 @@ func (p *httpMuzeProvider) Products(ctx context.Context, token string) ([]MuzePr
 		seen[r.ID] = true
 		mode := r.Mode
 		tier := muzeTier(r.ID)
-		if mode == "" && tier != "" {
-			// Only the original, documented SKUs have an implicit purchase protocol.
+		if mode == "" && muzeTierPattern.MatchString(r.ID) {
+			// The documented numeric Pro standard/V2 naming has a known protocol.
+			// Opaque product IDs must advertise their purchase mode explicitly.
 			switch r.ID {
 			case tier:
 				mode = "standard"
@@ -250,8 +267,8 @@ func (p *httpMuzeProvider) Products(ctx context.Context, token string) ([]MuzePr
 			item.BlockedReason = "该套餐已到期"
 		case r.Closed:
 			item.BlockedReason = "号商已暂停该商品接单"
-		case tier == "" || (mode != "studio" && mode != "standard"):
-			item.BlockedReason = "此商品暂未匹配到可用补号规则"
+		case mode != "studio" && mode != "standard":
+			item.BlockedReason = "号商未提供可识别的购买模式，请联系号商确认"
 		case item.Stock == 0:
 			item.BlockedReason = "该套餐当前无库存"
 		case item.Remaining == 0:
@@ -353,6 +370,16 @@ func (p *httpMuzeProvider) Cycle(ctx context.Context, token, id string) (*muzeCy
 	}
 	c := out.Order.cycle()
 	return &c, nil
+}
+
+func (p *httpMuzeProvider) Relogin(ctx context.Context, token, id string) error {
+	if !validMuzeIdentifier(id, false) {
+		return errors.New("muze 订单号无效")
+	}
+	// The website submits this action without a body. A successful response only
+	// acknowledges the action; the next order GET must confirm actual delivery.
+	var out json.RawMessage
+	return p.request(ctx, token, http.MethodPost, "/orders/"+url.PathEscape(id)+"/relogin", nil, &out)
 }
 func (p *httpMuzeProvider) FindOrder(ctx context.Context, token string, j AccountRefillJob) (*muzeCycle, error) {
 	var out struct{ Orders []muzeWireOrder }

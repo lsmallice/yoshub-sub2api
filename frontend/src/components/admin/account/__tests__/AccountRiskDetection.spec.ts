@@ -8,7 +8,7 @@ vi.mock('@/api/admin/accountRisk', () => ({ accountRiskAPI: { get, save, test } 
 vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key: string) => key }) }))
 const baseline: AccountRiskRule = {
   group_id: 7, revision: 3, test_accounts: [{ id: 1, name: 'Stopped account', schedulable: false }],
-  config: { rate_limit_429_reduce_concurrency: false, rate_limit_429_concurrency_limit: 1, custom_error_enabled: false, custom_error_window_seconds: 60, custom_error_threshold: 20, custom_error_rules: [], rate_limit_429_enabled: false, rate_limit_429_window_seconds: 60, rate_limit_429_threshold: 20, enabled: false, notify_enabled: false, capacity_notify_only: false, probe_enabled: true, probe_scope: 'single', probe_notify_only: false, probe_mismatch_max_retries: 0, probe_401_enabled: false, notify_401_enabled: false, probe_429_stop_enabled: false, probe_429_max_retries: 3, model_mismatch_action: 'off', first_below_percent: 60, second_at_least_percent: 90, sustain_seconds: 10, probe_interval_seconds: 300, probe_prompt: 'Reply 21', expected_text: '21', model: 'gpt-6.1-sol', reasoning_effort: 'high' },
+  config: { rate_limit_429_reduce_concurrency: false, rate_limit_429_concurrency_limit: 1, custom_error_enabled: false, custom_error_window_seconds: 60, custom_error_threshold: 20, custom_error_rules: [], rate_limit_429_enabled: false, rate_limit_429_window_seconds: 60, rate_limit_429_threshold: 20, enabled: false, notify_enabled: false, capacity_enabled: true, capacity_notify_only: false, probe_enabled: true, probe_scope: 'single', probe_notify_only: false, probe_mismatch_max_retries: 0, probe_401_enabled: false, notify_401_enabled: false, probe_429_stop_enabled: false, probe_429_max_retries: 3, model_mismatch_action: 'off', first_below_percent: 60, second_at_least_percent: 90, sustain_seconds: 10, probe_interval_seconds: 300, probe_prompt: 'Reply 21', expected_text: '21', model: 'gpt-6.1-sol', reasoning_effort: 'high' },
   observation: { checked_at: '', mode: 'disabled', message: 'off', eligible_accounts: 0, input_tokens: 0, output_tokens: 0 }, events: []
 }
 baseline.config.notification_channel = 'wecom'
@@ -21,6 +21,40 @@ async function open() {
 }
 describe('account risk detection', () => {
   beforeEach(() => { vi.resetAllMocks(); get.mockImplementation(async () => structuredClone(baseline)); save.mockImplementation(async (group_id, revision, config) => ({ ...structuredClone(baseline), group_id, revision: revision + 1, config })) })
+  it('saves the capacity switch separately per group and keeps scheduled detection enabled', async () => {
+    const byGroup = new Map(groups.slice(0, 2).map(g => [g.id, { ...structuredClone(baseline), group_id: g.id }]))
+    get.mockImplementation(async id => structuredClone(byGroup.get(id)))
+    save.mockImplementation(async (group_id, revision, config) => {
+      const updated = { ...structuredClone(byGroup.get(group_id)!), group_id, revision: revision + 1, config: JSON.parse(JSON.stringify(config)) }
+      byGroup.set(group_id, updated)
+      return structuredClone(updated)
+    })
+    const w = await open()
+    expect(w.get<HTMLInputElement>('[data-testid="risk-capacity-enabled"]').element.checked).toBe(true)
+    await w.get('[data-testid="risk-capacity-enabled"]').setValue(false)
+    for (const id of ['risk-first', 'risk-second', 'risk-duration', 'risk-capacity-notify-only']) {
+      expect(w.get(`[data-testid="${id}"]`).attributes('disabled')).toBeDefined()
+    }
+    expect(w.get<HTMLInputElement>('[data-testid="risk-probe-enabled"]').element.checked).toBe(true)
+    await w.get('form').trigger('submit'); await flushPromises()
+    expect(save).toHaveBeenLastCalledWith(7, 3, expect.objectContaining({ capacity_enabled: false, probe_enabled: true }))
+    await w.get('[data-testid="risk-group"]').setValue(8); await flushPromises()
+    expect(w.get<HTMLInputElement>('[data-testid="risk-capacity-enabled"]').element.checked).toBe(true)
+    await w.get('[data-testid="risk-group"]').setValue(7); await flushPromises()
+    expect(w.get<HTMLInputElement>('[data-testid="risk-capacity-enabled"]').element.checked).toBe(false)
+    expect(w.get('[data-testid="risk-api-fallback-exemption"]').text()).toContain('accountRisk.apiFallbackExemption')
+    w.unmount()
+  })
+  it('keeps capacity detection enabled for legacy configurations without the switch', async () => {
+    const old = structuredClone(baseline)
+    delete (old.config as Partial<typeof old.config>).capacity_enabled
+    get.mockResolvedValue(old)
+    const w = await open()
+    expect(w.get<HTMLInputElement>('[data-testid="risk-capacity-enabled"]').element.checked).toBe(true)
+    await w.get('form').trigger('submit'); await flushPromises()
+    expect(save).toHaveBeenCalledWith(7, 3, expect.objectContaining({ capacity_enabled: true }))
+    w.unmount()
+  })
   it('configures API fallback in risk control and shows automatic recovery status', async () => {
     get.mockResolvedValue({ ...structuredClone(baseline), api_fallback_accounts: [{ id: 99, name: 'Backup API', schedulable: false }], api_fallback_status: { account_id: 99, state: 'standby', healthy: 1, checked_at: '2026-11-27T00:00:00Z' } })
     const w = await open()

@@ -25,6 +25,7 @@ func scopedAdminUsageLogResponse(record *service.UsageLog) gin.H {
 		"request_id":                   usage.RequestID,
 		"model":                        usage.Model,
 		"service_tier":                 usage.ServiceTier,
+		"upstream_service_tier":        usage.UpstreamServiceTier,
 		"reasoning_effort":             usage.ReasoningEffort,
 		"inbound_endpoint":             usage.InboundEndpoint,
 		"upstream_endpoint":            usage.UpstreamEndpoint,

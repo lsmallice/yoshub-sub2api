@@ -26,7 +26,7 @@ func TestStartupPreservesLiveSlotsAndReclaimsCrashResidue(t *testing.T) {
 	require.True(t, ok)
 	cfg := &config.Config{}
 	cfg.Gateway.Scheduling.PreserveProcessSlots = true
-	_ = service.ProvideConcurrencyService(cache, nil, cfg)
+	_ = service.ProvideConcurrencyService(cache, nil, cfg, nil, nil)
 	n, err := cache.GetAccountConcurrency(ctx, 7)
 	require.NoError(t, err)
 	require.Equal(t, 1, n)

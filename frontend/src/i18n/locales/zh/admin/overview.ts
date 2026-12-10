@@ -592,7 +592,7 @@ export default {
       today: '今日',
       total: '近30天',
       sortBy: '排序方式',
-      sortCurrentPageOnly: '仅对本页数据排序',
+      sortAllMatchingUsers: '对全部符合筛选条件的用户排序',
       noSubscription: '暂无订阅',
       publicGroupCount: '+{count} 公开',
       exclusiveLabel: '专属',
@@ -953,11 +953,12 @@ export default {
         reasoningEffortFrom: '请求值',
         reasoningEffortTo: '转发值',
         reasoningEffortToDeny: '拒绝',
-        reasoningEffortFromPlaceholder: '请选择 A',
+        reasoningEffortFromPlaceholder: '选择或输入请求值，如 hight',
+        reasoningEffortFromCustom: '使用自定义值',
         reasoningEffortToPlaceholder: '请选择 B',
         fromRequired: '请选择请求值 A',
         toRequired: '请选择转发值 B',
-        unsupportedFrom: '请求值不受当前平台支持',
+        unsupportedFrom: '请求值需为 1–64 个字符，不能包含控制字符，且当前平台需支持推理映射',
         unsupportedTo: '转发值不受当前平台支持',
         unsupportedMatchType: '匹配类型仅支持精确、前缀或后缀',
         duplicateFrom: '同一模型范围内请求值不能重复',
@@ -1000,6 +1001,7 @@ export default {
         minimax: 'MiniMax',
         opencode_go: 'OpenCode',
         typesafe: 'TypeSafe / Jev',
+        ollama_cloud: 'Ollama Cloud',
         composite: 'Composite',
       },
       saving: '保存中...',
@@ -1131,7 +1133,7 @@ export default {
         title: '分组逐模型定价',
         description: '匹配模型后覆盖渠道和内置价格。长上下文阶梯沿用官方/预设价卡，无需再手填区间。音频可用按次层级配置 realtime、tts、stt。',
         longContext: '启用长上下文阶梯定价',
-        longContextHint: '勾选后按渠道区间或官方预设阶梯计费；关闭后默认按第一档，账号显式开启时除外。',
+        longContextHint: '勾选后按渠道区间或官方预设阶梯计费；OpenAI 用户售价以本分组开关为准，不受账号订阅豁免影响。',
         add: '添加模型价格'
       },
       voicePricing: {
@@ -1196,7 +1198,9 @@ export default {
         searchEmpty: '未找到匹配账号',
         fallback: '选定账号全部不可用时回退调度器',
         fallbackHint: '关闭时返回 503 / 上游错误；开启时回退到现有调度器选账路径。',
-        selectAtLeastOne: '开启固定账号后至少选择一个账号'
+        selectAtLeastOne: '开启固定账号后至少选择一个账号',
+        keepHiddenAutoModes: '保留上游隐藏的 Codex 自动模式',
+        keepHiddenAutoModesHint: '保留 codex-auto-review 等上游已在模型选择器中隐藏的自动模式，不再移除。Codex 将使用专用审查模型完成自动审批；上游清单没有其他改动时可沿用上游 ETag。默认关闭。'
       },
       compositeRoutes: {
         action: '路由',
@@ -1213,6 +1217,7 @@ export default {
         matchType: '匹配方式',
         endpoint: '端点',
         targetPlatform: '目标平台',
+        candidatePlatforms: '候选平台',
         upstreamModel: '上游模型',
         upstreamModelHint: '留空表示透传原始请求模型：前缀匹配下每个命中模型各自原样转发（如 deepseek-v4-flash、deepseek-v4-pro 分别转发）；填写则所有命中请求都固定转发该模型。',
         notes: '备注',
@@ -1245,6 +1250,8 @@ export default {
         },
         sources: {
           route: '路由',
+          accountModel: '账号映射',
+          accountPool: '跨平台账号池',
           detector: '内置识别'
         }
       },
@@ -1304,7 +1311,7 @@ export default {
         forceUltrafast: '强制使用 Ultra Fast（ultrafast）',
         ultrafastHint: '对支持的模型强制写入 service_tier=ultrafast。Pro 200 支持 GPT-6.2 Sol 的 Ultra Fast，Pro 500 支持 Sol 和 Astra；其他订阅以账号目录为准。不支持 Ultra Fast 时，若同时开启强制 Fast 则使用 Fast，否则跟随客户端。GPT-6.2 默认在太平洋时间 2027 年 3 月 1 日前按标准价 3 倍计费，之后为 6 倍；GPT-6 Astra 和 GPT-6.1 Sol 默认为 6 倍。渠道可覆盖倍率；启用免费 Fast / Ultra Fast 时，客户仍按标准价扣费。全局档位策略仍有效，已有 WebSocket 会话需重连。',
         filter: '过滤 service_tier',
-        filterHint: '移除请求中的 service_tier 字段，覆盖 Fast、Ultrafast 和 Flex 等档位；自动关闭两种强制模式。全局拦截规则仍有效，最终档位由上游默认设置决定。',
+        filterHint: '移除请求中的 service_tier 字段，覆盖 Fast、Ultrafast 和 Flex 等档位；自动关闭两种强制模式。用户统一按普通档收费；账号开启强制 Fast 时仍可向上游加速，由运营方承担费用。全局拦截规则仍有效。',
         free: '免费 Fast / Ultrafast',
         freeHint: '该分组的 Fast 和 Ultrafast 请求仍使用对应加速档位，客户实际费用按同一请求的 Standard 价格计算。'
       },

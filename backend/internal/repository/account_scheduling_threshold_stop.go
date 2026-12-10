@@ -62,6 +62,17 @@ func stopAccountAtSchedulingThreshold(ctx context.Context, client *dbent.Client,
 	if !service.ShouldStopAccountAtSchedulingThreshold(account, time.Now().UTC()) {
 		return false, false, nil
 	}
+	// Usage updates also enter here without passing through RateLimitService.
+	// Read the current backup role in this transaction before disabling an API.
+	if account.Platform == service.PlatformOpenAI && account.Type == service.AccountTypeAPIKey && !account.IsShadow() {
+		policy, err := readRiskAPIFallbackPolicy(ctx, client, false)
+		if err != nil {
+			return false, false, err
+		}
+		if service.IsAccountRiskAPIFallback(policy, account) {
+			return false, false, nil
+		}
+	}
 	update := client.Account.UpdateOneID(id).SetSchedulable(false)
 	// Convert only a previous threshold pause; preserve unrelated error cooldowns.
 	if service.IsAccountSchedulingThresholdReason(account.TempUnschedulableReason) {

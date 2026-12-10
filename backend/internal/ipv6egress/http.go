@@ -10,6 +10,8 @@ import (
 	"net/http"
 	"strings"
 	"time"
+
+	"github.com/Wei-Shaw/sub2api/internal/pkg/ovhipv6"
 )
 
 func writeJSON(w http.ResponseWriter, status int, value any) {
@@ -37,6 +39,8 @@ func (a *Agent) ControlHandler() http.Handler {
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/status":
 			writeJSON(w, http.StatusOK, a.Status())
+		case r.Method == http.MethodGet && r.URL.Path == "/v1/storage":
+			writeJSON(w, http.StatusOK, ovhipv6.ReadStorageFiles(a.config.StateDir))
 		case r.Method == http.MethodPost && r.URL.Path == "/v1/leases":
 			ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
 			defer cancel()

@@ -207,7 +207,7 @@ func TestNormalizeReasoningEffortMappings(t *testing.T) {
 			require.ErrorContains(t, err, "only supported for platforms")
 		}
 
-		_, err := NormalizeReasoningEffortMappings(PlatformOpenAI, []ReasoningEffortMapping{{From: "ultra", To: "high"}})
+		_, err := NormalizeReasoningEffortMappings(PlatformOpenAI, []ReasoningEffortMapping{{From: "high", To: "ultra"}})
 		require.ErrorContains(t, err, "empty or unknown")
 	})
 
@@ -243,12 +243,12 @@ func TestNormalizeReasoningEffortMappings(t *testing.T) {
 		require.ErrorContains(t, err, "only supported for platforms")
 	})
 
-	t.Run("supports Anthropic values except minimal", func(t *testing.T) {
+	t.Run("supports Anthropic targets except minimal", func(t *testing.T) {
 		got, err := NormalizeReasoningEffortMappings(PlatformAnthropic, []ReasoningEffortMapping{{From: " MAX ", To: " x-high "}})
 		require.NoError(t, err)
 		require.Equal(t, []ReasoningEffortMapping{{From: "max", To: "xhigh"}}, got)
 
-		_, err = NormalizeReasoningEffortMappings(PlatformAnthropic, []ReasoningEffortMapping{{From: "minimal", To: "low"}})
+		_, err = NormalizeReasoningEffortMappings(PlatformAnthropic, []ReasoningEffortMapping{{From: "low", To: "minimal"}})
 		require.ErrorContains(t, err, "not supported for platform \"anthropic\"")
 	})
 }

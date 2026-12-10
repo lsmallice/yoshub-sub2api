@@ -74,6 +74,7 @@
                 <option v-for="account in view.api_fallback_accounts || []" :key="account.id" :value="account.id">#{{ account.id }} {{ account.name }} · {{ account.schedulable ? t('accountRisk.schedulingOn') : t('accountRisk.schedulingOff') }}</option>
               </select>
             </label>
+            <p class="text-xs text-gray-500" data-testid="risk-api-fallback-exemption">{{ t('accountRisk.apiFallbackExemption') }}</p>
             <p v-if="draft.api_fallback.enabled && !draft.enabled" class="text-sm text-amber-600">{{ t('accountRisk.apiFallbackNeedsRule') }}</p>
             <p v-if="view.api_fallback_status" class="text-sm text-gray-500" data-testid="risk-api-fallback-status">#{{ view.api_fallback_status.account_id }} · {{ t(`accountRisk.apiFallback_${view.api_fallback_status.state}`) }} · {{ t('accountRisk.apiFallbackHealthy', { count: view.api_fallback_status.healthy }) }} · {{ formatNotificationTime(view.api_fallback_status.checked_at) }}</p>
           </section>
@@ -119,15 +120,22 @@
             </template>
           </section>
           <section class="space-y-3">
-            <h3 class="text-sm font-semibold">{{ t('accountRisk.multiTitle') }}</h3>
+            <div class="flex items-center justify-between gap-3">
+              <h3 class="text-sm font-semibold">{{ t('accountRisk.multiTitle') }}</h3>
+              <label class="flex items-center gap-2 text-sm">
+                <input v-model="draft.capacity_enabled" data-testid="risk-capacity-enabled" type="checkbox" role="switch" class="rounded" />
+                <span>{{ t('accountRisk.capacityEnabled') }}</span>
+              </label>
+            </div>
+            <p class="text-xs text-gray-500">{{ t('accountRisk.capacitySwitchHint') }}</p>
             <p class="text-xs text-gray-500">{{ t('accountRisk.multiHint') }}</p>
             <div class="grid gap-3 sm:grid-cols-3">
-              <label><span class="input-label">{{ t('accountRisk.firstThreshold') }}</span><input v-model.number="draft.first_below_percent" class="input" data-testid="risk-first" type="number" min="1" max="100" step="1" required /></label>
-              <label><span class="input-label">{{ t('accountRisk.secondThreshold') }}</span><input v-model.number="draft.second_at_least_percent" class="input" data-testid="risk-second" type="number" min="1" max="100" step="1" required /></label>
-              <label><span class="input-label">{{ t('accountRisk.duration') }}</span><input v-model.number="draft.sustain_seconds" class="input" data-testid="risk-duration" type="number" min="1" max="3600" step="1" required /></label>
+              <label><span class="input-label">{{ t('accountRisk.firstThreshold') }}</span><input v-model.number="draft.first_below_percent" class="input" data-testid="risk-first" :disabled="!draft.capacity_enabled" type="number" min="1" max="100" step="1" required /></label>
+              <label><span class="input-label">{{ t('accountRisk.secondThreshold') }}</span><input v-model.number="draft.second_at_least_percent" class="input" data-testid="risk-second" :disabled="!draft.capacity_enabled" type="number" min="1" max="100" step="1" required /></label>
+              <label><span class="input-label">{{ t('accountRisk.duration') }}</span><input v-model.number="draft.sustain_seconds" class="input" data-testid="risk-duration" :disabled="!draft.capacity_enabled" type="number" min="1" max="3600" step="1" required /></label>
             </div>
             <label class="flex items-center gap-3 rounded-lg bg-gray-50 p-3 dark:bg-dark-700">
-              <input v-model="draft.capacity_notify_only" data-testid="risk-capacity-notify-only" type="checkbox" class="rounded" />
+              <input v-model="draft.capacity_notify_only" data-testid="risk-capacity-notify-only" :disabled="!draft.capacity_enabled" type="checkbox" class="rounded" />
               <span class="text-sm">{{ t('accountRisk.capacityNotifyOnly') }}</span>
             </label>
           </section>
@@ -304,9 +312,9 @@ const valid = computed(() => {
     ['single', 'all'].includes(c.probe_scope) &&
     Number.isInteger(c.probe_mismatch_max_retries) && c.probe_mismatch_max_retries >= 0 && c.probe_mismatch_max_retries <= 20 &&
     (!c.probe_429_stop_enabled || (Number.isInteger(c.probe_429_max_retries) && c.probe_429_max_retries >= 1 && c.probe_429_max_retries <= 20)) &&
-    Number.isInteger(c.first_below_percent) && c.first_below_percent >= 1 && c.first_below_percent <= c.second_at_least_percent &&
+    (!c.capacity_enabled || (Number.isInteger(c.first_below_percent) && c.first_below_percent >= 1 && c.first_below_percent <= c.second_at_least_percent &&
     Number.isInteger(c.second_at_least_percent) && c.second_at_least_percent <= 100 &&
-    Number.isInteger(c.sustain_seconds) && c.sustain_seconds >= 1 && c.sustain_seconds <= 3600 &&
+    Number.isInteger(c.sustain_seconds) && c.sustain_seconds >= 1 && c.sustain_seconds <= 3600)) &&
     Number.isInteger(c.probe_interval_seconds) && c.probe_interval_seconds >= 10 && c.probe_interval_seconds <= 86400 &&
     !!c.probe_prompt.trim() && !!c.expected_text.trim() && !!c.model.trim()
 })
@@ -330,7 +338,7 @@ async function load() {
     rate_limit_429_concurrency_limit: data.config.rate_limit_429_concurrency_limit || 1,
     custom_error_enabled: data.config.custom_error_enabled ?? false, custom_error_window_seconds: data.config.custom_error_window_seconds || 60,
     custom_error_threshold: data.config.custom_error_threshold || 20, custom_error_rules: (data.config.custom_error_rules ?? []).map(r => ({ ...r })),
-    rate_limit_429_enabled: data.config.rate_limit_429_enabled ?? false, rate_limit_429_window_seconds: data.config.rate_limit_429_window_seconds || 60, rate_limit_429_threshold: data.config.rate_limit_429_threshold || 20, notify_enabled: data.config.notify_enabled ?? false, capacity_notify_only: data.config.capacity_notify_only ?? false, probe_enabled: data.config.probe_enabled ?? true, probe_scope: data.config.probe_scope || 'single', probe_notify_only: data.config.probe_notify_only ?? false, probe_mismatch_max_retries: data.config.probe_mismatch_max_retries ?? 0, probe_401_enabled: data.config.probe_401_enabled ?? false, notify_401_enabled: data.config.notify_401_enabled ?? data.config.probe_401_enabled ?? false, probe_429_stop_enabled: data.config.probe_429_stop_enabled ?? false, probe_429_max_retries: data.config.probe_429_max_retries || 3, model_mismatch_action: data.config.model_mismatch_action || 'off' } } }
+    rate_limit_429_enabled: data.config.rate_limit_429_enabled ?? false, rate_limit_429_window_seconds: data.config.rate_limit_429_window_seconds || 60, rate_limit_429_threshold: data.config.rate_limit_429_threshold || 20, notify_enabled: data.config.notify_enabled ?? false, capacity_enabled: data.config.capacity_enabled ?? true, capacity_notify_only: data.config.capacity_notify_only ?? false, probe_enabled: data.config.probe_enabled ?? true, probe_scope: data.config.probe_scope || 'single', probe_notify_only: data.config.probe_notify_only ?? false, probe_mismatch_max_retries: data.config.probe_mismatch_max_retries ?? 0, probe_401_enabled: data.config.probe_401_enabled ?? false, notify_401_enabled: data.config.notify_401_enabled ?? data.config.probe_401_enabled ?? false, probe_429_stop_enabled: data.config.probe_429_stop_enabled ?? false, probe_429_max_retries: data.config.probe_429_max_retries || 3, model_mismatch_action: data.config.model_mismatch_action || 'off' } } }
   catch (e) { if (current === generation) error.value = extractApiErrorMessage(e, t('accountRisk.loadError')) }
   finally { if (current === generation) loading.value = false }
 }

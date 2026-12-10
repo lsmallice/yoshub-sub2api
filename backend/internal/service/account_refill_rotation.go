@@ -10,14 +10,14 @@ func validateRefillRotation(c AccountRefillConfig) error {
 		return errors.New("轮转补号须设置 1–20 个步骤")
 	}
 	for _, step := range c.Rotation {
-		if !slices.Contains([]string{"", "1208", refillProviderMuze, refillProvider558669}, step.Provider) {
-			return errors.New("轮转步骤的号商须为 1208、Muze、558669 或跟随分组主号商")
+		if !slices.Contains([]string{"", "1208", refillProviderMuze, refillProvider558669, refillProviderFendudu}, step.Provider) {
+			return errors.New("轮转步骤的号商须为 1208、Muze、558669、粉嘟嘟或跟随分组主号商")
 		}
 		provider := step.Provider
 		if provider == "" {
 			provider = c.automaticProvider()
 		}
-		if !validRefillPlanForProvider(provider, step.Plan) || step.Count < 1 || step.Count > 100 {
+		if !validRefillProviderPlan(provider, step.Plan) || step.Count < 1 || step.Count > 100 {
 			return errors.New("轮转步骤须选择有效套餐，数量须为 1–100")
 		}
 	}
@@ -50,7 +50,7 @@ func refillNextRoute(c AccountRefillConfig, cursor int) refillRoute {
 			switch step.Provider {
 			case "1208":
 				return refillRoute{"", step.Plan}
-			case refillProviderMuze, refillProvider558669:
+			case refillProviderMuze, refillProvider558669, refillProviderFendudu:
 				return refillRoute{step.Provider, step.Plan}
 			default:
 				return refillRoute{primary, step.Plan}
@@ -91,8 +91,8 @@ func (c AccountRefillConfig) needsAutomaticProvider(provider string) bool {
 	return false
 }
 
-// Advance only with a new automatic demand reservation. Both uncertain retries
-// and confirmed-failure replacements retain the original rotation slot.
+// Advance with each new automatic reservation, including confirmed-failure and
+// timeout purchases. Retrying an existing submission never consumes another slot.
 func advanceRefillRotation(state *accountRefillState) {
 	if total := refillRotationLength(state.Config); state.Config.RotationEnabled && total > 0 {
 		state.RotationCursor = (max(0, state.RotationCursor) + 1) % total

@@ -162,6 +162,11 @@ func (s *riskTestStore) Update(_ context.Context, fn func(*AccountRiskState, Acc
 			current := &s.accounts.pool[i]
 			if s.cas && current.ID == a.ID && current.UpdatedAt.Equal(a.UpdatedAt) && canReduceRiskConcurrency(current, limit) {
 				current.Concurrency = limit
+				current.Extra = maps.Clone(current.Extra)
+				if current.Extra == nil {
+					current.Extra = make(map[string]any)
+				}
+				current.Extra[AccountRiskConcurrencyLimitExtraKey] = limit
 				return true, nil
 			}
 		}

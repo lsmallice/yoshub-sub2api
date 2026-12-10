@@ -46,9 +46,14 @@ func TestGrokQuotaQueryRemainsAvailableWhileSchedulingIsPaused(t *testing.T) {
 				require.Equal(t, "/v1/billing", req.URL.Path)
 			}
 			// Observing quota must not resume model traffic or alter cooldowns.
-			require.False(t, account.IsSchedulable())
 			_, err = provider.GetAccessToken(context.Background(), account)
-			require.ErrorIs(t, err, errOAuthRefreshAccountStateChanged)
+			if tc.name == "payment cooldown" {
+				require.True(t, account.IsSchedulable(), "legacy OAuth temporary state is ignored")
+				require.NoError(t, err)
+			} else {
+				require.False(t, account.IsSchedulable())
+				require.ErrorIs(t, err, errOAuthRefreshAccountStateChanged)
+			}
 			require.Zero(t, repo.tempUnschedCalls)
 			require.Zero(t, repo.rateLimitedCalls)
 			require.Zero(t, repo.recoveryClearCalls)

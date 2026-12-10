@@ -1,5 +1,5 @@
 <template>
-  <section v-if="wallets.length || view.muze?.token_configured" class="divide-y divide-gray-100 dark:divide-dark-700" :aria-label="t('accountRefill.supplierBalances')" data-testid="refill-supplier-balances">
+  <section v-if="wallets.length || view.muze?.token_configured || view.fendudu?.token_configured" class="divide-y divide-gray-100 dark:divide-dark-700" :aria-label="t('accountRefill.supplierBalances')" data-testid="refill-supplier-balances">
     <div v-for="wallet in wallets" :key="wallet.provider" class="grid gap-3 py-3 first:pt-0 lg:grid-cols-[minmax(12rem,1fr)_minmax(0,2fr)]" :data-testid="`refill-wallet-${wallet.provider}`">
       <div class="min-w-0">
         <p class="text-sm font-semibold text-gray-900 dark:text-white">{{ wallet.provider }} <span class="ml-1 text-xs font-normal text-gray-500">{{ t('accountRefill.points') }}</span></p>
@@ -30,6 +30,16 @@
       </div>
       <p v-if="!view.muze.products?.length" class="text-xs text-gray-500">{{ t('accountRefill.muzeCatalogEmpty') }}</p>
     </div>
+    <div v-if="view.fendudu?.token_configured" class="space-y-3 py-3 first:pt-0" data-testid="refill-wallet-fendudu">
+      <div class="flex flex-wrap items-baseline justify-between gap-2">
+        <p class="text-sm font-semibold">{{ t('accountRefill.fenduduName') }} <span class="text-xs font-normal text-gray-500">{{ t('accountRefill.muzePrepaid') }}</span></p>
+        <p class="text-xs text-gray-500">{{ t('accountRefill.muzeUpdated') }} {{ date(view.fendudu.checked_at) }}</p>
+      </div>
+      <div v-for="item in view.fendudu.products || []" :key="item.product" class="flex flex-wrap justify-between gap-2 text-sm" data-testid="refill-fendudu-product">
+        <span>{{ item.label || item.product }} <span v-if="item.blocked_reason || item.expired" class="text-amber-700">{{ item.blocked_reason || t('accountRefill.expired') }}</span></span>
+        <span>{{ t('accountRefill.muzeAvailable') }}: {{ number(item.available_now) }} {{ t('accountRefill.muzeUnit') }}</span>
+      </div>
+    </div>
   </section>
 </template>
 
@@ -38,7 +48,7 @@ import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import type { RefillView } from '@/api/admin/accountRefill'
 
-type BalanceView = Pick<RefillView, 'token_configured' | 'wallet' | 'catalog' | 'identity_at' | 'catalog_at' | 'supplier_558669' | 'muze'>
+type BalanceView = Pick<RefillView, 'token_configured' | 'wallet' | 'catalog' | 'identity_at' | 'catalog_at' | 'supplier_558669' | 'muze' | 'fendudu'>
 const props = defineProps<{ view: BalanceView }>()
 const { t } = useI18n()
 const number = (value: number | null | undefined) => value == null || !Number.isFinite(value) ? '—' : value.toLocaleString(undefined, { maximumFractionDigits: 8 })

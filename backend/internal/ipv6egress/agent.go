@@ -50,7 +50,7 @@ func Open(c Config, initialize bool, dep Dependencies) (*Agent, error) {
 	if err := c.Validate(); err != nil {
 		return nil, err
 	}
-	s, issued, d, err := openStore(c.StateDir, c.Prefix, initialize)
+	s, issued, d, err := openStore(c, initialize)
 	if err != nil {
 		return nil, err
 	}
@@ -61,7 +61,7 @@ func Open(c Config, initialize bool, dep Dependencies) (*Agent, error) {
 	if a.now == nil {
 		a.now = time.Now
 	}
-	a.network.Prefix = netip.MustParsePrefix(c.Prefix)
+	a.network.Prefix = netip.MustParsePrefix(c.allocationRange())
 	if addresses, err := net.InterfaceAddrs(); err == nil {
 		for _, address := range addresses {
 			if prefix, err := netip.ParsePrefix(address.String()); err == nil {
@@ -138,7 +138,7 @@ func (a *Agent) saveLocked() error {
 func (a *Agent) Status() ovhipv6.Status {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	r := ovhipv6.Status{Configured: true, Available: a.fatal == nil, Prefix: a.config.Prefix, Issued: a.issued}
+	r := ovhipv6.Status{Configured: true, Available: a.fatal == nil, Prefix: a.config.allocationRange(), Issued: a.issued}
 	for _, l := range a.leases {
 		if l.State == "active" {
 			r.Bound++
@@ -164,7 +164,7 @@ func (a *Agent) Create(ctx context.Context) (ovhipv6.Lease, error) {
 		a.mu.Unlock()
 		return ovhipv6.Lease{}, err
 	}
-	addr, err := ovhipv6.Address(a.config.Prefix, seq)
+	addr, err := a.config.address(seq)
 	if err != nil {
 		a.mu.Unlock()
 		return ovhipv6.Lease{}, err

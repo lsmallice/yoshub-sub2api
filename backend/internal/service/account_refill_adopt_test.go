@@ -66,7 +66,7 @@ func (r *refillAdoptTestRepository) ScopedAdminCommitted(ctx context.Context, _ 
 }
 
 func TestMuzeAdoptionAppliesPolicyWithinTransaction(t *testing.T) {
-	for _, mode := range []string{"random", "direct", "wrong_identity", "policy_failure", "commit_failure", "recovery", "health_duration", "health_equal"} {
+	for _, mode := range []string{"random", "direct", "wrong_identity", "policy_failure", "commit_failure", "recovery", "health_duration", "health_equal", "compression_enabled"} {
 		t.Run(mode, func(t *testing.T) {
 			db, mock, err := sqlmock.New()
 			require.NoError(t, err)
@@ -76,7 +76,7 @@ func TestMuzeAdoptionAppliesPolicyWithinTransaction(t *testing.T) {
 				ID: 344, Name: "supplier default", Platform: PlatformOpenAI, Type: AccountTypeOAuth,
 				Status: StatusActive, Schedulable: true, ProxyID: &oldProxy, LoadFactor: &oldLoad,
 				Credentials: map[string]any{"email": "fixture@example.test", "access_token": "fresh-access", "refresh_token": "fresh-refresh", "model_mapping": map[string]string{"old": "old"}},
-				Extra:       map[string]any{"openai_responses_flatten_namespaces": true},
+				Extra:       map[string]any{"openai_responses_flatten_namespaces": true, "codex_request_compression": mode != "compression_enabled"},
 			}}
 			if mode == "wrong_identity" {
 				repo.account.Credentials["email"] = "unrelated@example.test"
@@ -100,6 +100,7 @@ func TestMuzeAdoptionAppliesPolicyWithinTransaction(t *testing.T) {
 			}
 			lease := time.Now().Add(time.Hour).Unix()
 			deadline, extra := ImportedAccountExpiryWithGrace(&lease, map[string]any{"refill_job_id": "local-job", "import_source": "muze_api", AccountSourceExpiryExtraKey: lease, AccountSourceExpiryOriginExtraKey: "supplier_api"}, 30)
+			extra["codex_request_compression"] = mode == "compression_enabled"
 			if mode == "health_duration" || mode == "health_equal" {
 				if mode == "health_duration" {
 					*deadline = time.Now().Add(100 * time.Minute).Unix()
@@ -130,6 +131,7 @@ func TestMuzeAdoptionAppliesPolicyWithinTransaction(t *testing.T) {
 				require.Equal(t, "fresh-refresh", account.Credentials["refresh_token"])
 				require.NotContains(t, account.Credentials, "model_mapping")
 				require.Equal(t, false, account.Extra["openai_responses_flatten_namespaces"])
+				require.Equal(t, mode == "compression_enabled", account.IsCodexRequestCompressionEnabled())
 				require.Equal(t, true, account.Extra[OpenAIPrivacyEnabledExtraKey])
 				require.Nil(t, account.LoadFactor)
 				require.Equal(t, []int64{2, 3}, account.GroupIDs)

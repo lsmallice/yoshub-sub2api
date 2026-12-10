@@ -6,6 +6,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -13,6 +15,35 @@ import (
 	"github.com/Wei-Shaw/sub2api/internal/service"
 	"github.com/stretchr/testify/require"
 )
+
+func TestAccountRiskRolloutMarkerBlocksWritesBeforeDatabase(t *testing.T) {
+	base := filepath.Join(t.TempDir(), "refill.pause")
+	t.Setenv("SUB2API_REFILL_PAUSE_FILE", base)
+	require.NoError(t, os.WriteFile(base+".risk", []byte("rollout"), 0600))
+	store := &accountRiskStore{}
+	require.ErrorIs(t, store.Update(context.Background(), func(*service.AccountRiskState, service.AccountRiskScheduling) error {
+		t.Fatal("paused candidate must not mutate shared risk state")
+		return nil
+	}), service.ErrAccountRiskBusy)
+}
+
+func TestAccountRiskFallbackPolicyReadsOnlyRoleConfiguration(t *testing.T) {
+	db, mock, err := sqlmock.New()
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = db.Close() })
+	store := NewAccountRiskStore(db, nil).(*accountRiskStore)
+	// Old optional fields and unrelated historical state must not affect role lookup.
+	raw := `{"rules":{"7":{"config":{"enabled":true,"api_fallback":{"enabled":true,"account_id":99}},"events":[{"id":"old"}]},"8":{"config":{"enabled":false,"api_fallback":{"enabled":true,"account_id":100}}}}}`
+	mock.ExpectQuery("SELECT value FROM settings").WithArgs(service.AccountRiskSettingKey).
+		WillReturnRows(sqlmock.NewRows([]string{"value"}).AddRow(raw))
+	state, err := store.ReadAPIFallbackPolicy(context.Background())
+	require.NoError(t, err)
+	require.EqualValues(t, 99, state.Rules[7].Config.APIFallback.AccountID)
+	require.True(t, state.Rules[7].Config.Enabled)
+	require.False(t, state.Rules[8].Config.Enabled)
+	require.Empty(t, state.Rules[7].Events)
+	require.NoError(t, mock.ExpectationsWereMet())
+}
 
 func TestAccountRisk401AlertTarget(t *testing.T) {
 	db, mock, err := sqlmock.New()

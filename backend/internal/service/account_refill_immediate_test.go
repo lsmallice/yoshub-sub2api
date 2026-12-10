@@ -25,11 +25,11 @@ func TestRefillConfirmedAutomaticFailureImmediatelyReplacesExactlyOne(t *testing
 	require.NoError(t, s.run(ctx, false))
 	require.Len(t, p.orders, 2, "failure detection must create one replacement in the same run")
 	require.Equal(t, first.ID, p.orders[1].ReplacesJobID)
-	require.Equal(t, first.Plan, p.orders[1].Plan)
+	require.Equal(t, "pro5x", p.orders[1].Plan)
 	require.NotEqual(t, first.ID, p.orders[1].ID)
 	v, err := decodeAccountRefillState(store.raw)
 	require.NoError(t, err)
-	require.Equal(t, 1, v.RotationCursor)
+	require.Zero(t, v.RotationCursor)
 	require.Equal(t, 2, v.Usage[first.CreatedAt.In(refillTimezone).Format("2006-01-02")].Count)
 	// Repeated ticks and a restart must continue the existing replacement.
 	s = &AccountRefillService{store: store, provider: p, encryptor: s.encryptor, accounts: accounts, admin: accounts, groups: s.groups, loads: s.loads}

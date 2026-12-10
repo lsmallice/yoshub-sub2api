@@ -89,21 +89,29 @@ func (s *OpenAIGatewayService) tryIndependentSmartWS(c *gin.Context, req *http.R
 		},
 		OnHandshake: func(status int, h http.Header, body []byte, dialErr error, elapsed time.Duration) {
 			observation.m.handshakes.Add(1)
+			if dialErr == nil && status == http.StatusSwitchingProtocols {
+				recordOpenAIWSUpstreamMessageLimit(account.ID, h)
+			}
 			if dialErr != nil {
 				observation.m.recordHandshakeFailure(status)
 				dialErr = &openAIWSHandshakeError{Body: body, Err: dialErr}
 			}
 			s.getOpenAIWSConnPool().observeSmartWSHandshake(req.Context(), openAIWSAcquireRequest{Account: account, WSURL: copyReq.URL.String(), Headers: copyReq.Header, ProxyURL: proxyURL, IsolationKey: "http:" + scope}, dialErr == nil, status, h, dialErr, elapsed)
 		},
-		AllowTarget:      true,
-		WireMessage:      encoded,
-		ReadTimeout:      readTimeout,
-		MaxFrameBytes:    frameLimit,
+		AllowTarget:   true,
+		WireMessage:   encoded,
+		ReadTimeout:   readTimeout,
+		MaxFrameBytes: frameLimit,
+		RequestLimitFromHeaders: func(headers http.Header) int64 {
+			limit, _ := parseOpenAIWSMaxMessageBytes(headers)
+			return limit
+		},
 		RequireWebSearch: account.IsOpenAIOAuthLike() && openAIWSWebSearchDeclared(encoded),
 		OnFailure: func(first, tail []byte, uncertainTail bool) []byte {
 			if uncertainTail {
 				dispatch.accepted.Store(true)
 				dispatch.replayUnsafe.Store(true)
+				dispatch.reasoningReplayUnsafe.Store(true)
 			}
 			first = dispatch.failurePayload(first)
 			wire := first
@@ -130,6 +138,7 @@ func (s *OpenAIGatewayService) tryIndependentSmartWS(c *gin.Context, req *http.R
 				// A mislabeled tool/output frame is not permission to replay.
 				dispatch.accepted.Store(true)
 				dispatch.replayUnsafe.Store(true)
+				dispatch.reasoningReplayUnsafe.Store(true)
 			}
 			dispatch.observe(c, payload)
 			observation.event(payload)

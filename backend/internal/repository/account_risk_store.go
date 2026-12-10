@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"os"
+	"strings"
 	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/service"
@@ -124,7 +126,55 @@ func (s *accountRiskStore) Read(ctx context.Context) (*service.AccountRiskState,
 	return state, nil
 }
 
+// Error handling only needs configured fallback roles. Avoid decoding event
+// histories and querying both probe queues on each API-key failure.
+func (s *accountRiskStore) ReadAPIFallbackPolicy(ctx context.Context) (*service.AccountRiskState, error) {
+	return readRiskAPIFallbackPolicy(ctx, s.db, false)
+}
+
+func readRiskAPIFallbackPolicy(ctx context.Context, query sqlQueryer, lock bool) (*service.AccountRiskState, error) {
+	var raw string
+	statement := "SELECT value FROM settings WHERE key=$1"
+	if lock {
+		statement += " FOR SHARE"
+	}
+	err := scanSingleRow(ctx, query, statement, []any{service.AccountRiskSettingKey}, &raw)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return nil, err
+	}
+	var policy struct {
+		Rules map[int64]*struct {
+			Config struct {
+				Enabled     bool                                  `json:"enabled"`
+				APIFallback *service.AccountRiskAPIFallbackConfig `json:"api_fallback"`
+			} `json:"config"`
+		} `json:"rules"`
+	}
+	if raw != "" {
+		if err := json.Unmarshal([]byte(raw), &policy); err != nil {
+			return nil, err
+		}
+	}
+	state := &service.AccountRiskState{Rules: make(map[int64]*service.AccountRiskRule, len(policy.Rules))}
+	for id, rule := range policy.Rules {
+		if rule != nil {
+			state.Rules[id] = &service.AccountRiskRule{GroupID: id, Config: service.AccountRiskConfig{
+				Enabled: rule.Config.Enabled, APIFallback: rule.Config.APIFallback,
+			}}
+		}
+	}
+	return state, nil
+}
+
 func (s *accountRiskStore) Update(ctx context.Context, fn func(*service.AccountRiskState, service.AccountRiskScheduling) error) error {
+	// The rollout keeps a sibling risk marker until the legacy instance exits.
+	// Refill can hand off earlier without letting legacy JSON writes discard new
+	// risk fields. Reads and foreground request forwarding remain available.
+	if base := strings.TrimSpace(os.Getenv("SUB2API_REFILL_PAUSE_FILE")); base != "" {
+		if _, err := os.Stat(base + ".risk"); !errors.Is(err, os.ErrNotExist) { //nolint:gosec // Operator environment only.
+			return service.ErrAccountRiskBusy
+		}
+	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -196,7 +246,8 @@ func (s *accountRiskStore) Update(ctx context.Context, fn func(*service.AccountR
 	reduceConcurrency := func(groupID int64, a *service.Account, limit int) (bool, error) {
 		// Nonpositive account concurrency means unlimited. Only lower a still-active
 		// member's limit; keep its scheduling switch and any in-flight slots intact.
-		result, err := tx.ExecContext(ctx, `UPDATE accounts SET concurrency=$4, updated_at=NOW()
+		result, err := tx.ExecContext(ctx, `UPDATE accounts SET concurrency=$4,
+		 extra=COALESCE(extra,'{}'::jsonb)||jsonb_build_object('yoshub_risk_concurrency_limit',$4::int), updated_at=NOW()
 		 WHERE id=$1 AND updated_at=$2 AND deleted_at IS NULL AND platform='openai' AND status='active' AND schedulable
 		 AND $4 > 0 AND (concurrency<=0 OR concurrency>$4)
 		 AND EXISTS (SELECT 1 FROM account_groups ag JOIN groups g ON g.id=ag.group_id

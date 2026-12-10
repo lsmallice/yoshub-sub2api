@@ -48,7 +48,7 @@ func TestResponsesLiteIngress_HTTPMetadataAndWSBridgeHeader(t *testing.T) {
 						Extra:       map[string]any{"openai_passthrough": transport == "http-passthrough"},
 					}
 					if transport == "ws-http" {
-						_, err := svc.proxyOpenAIWSHTTPBridgeTurn(context.Background(), c, account, "test-token", body, len(body), "gpt-6.1-sol", "", "", "", "", 1, func([]byte) error { return nil })
+						_, err := svc.proxyOpenAIWSHTTPBridgeTurn(context.Background(), c, account, "test-token", body, len(body), "gpt-6.1-sol", "", "", "", "", 1, nil, func([]byte) error { return nil })
 						require.NoError(t, err)
 					} else {
 						_, err := svc.Forward(context.Background(), c, account, body)

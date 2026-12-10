@@ -41,8 +41,42 @@ export function useOpenAIOAuth() {
   const loading = ref(false)
   const error = ref('')
 
+  const excelReceipt = ref('')
+  const excelSaving = ref(false)
+
+  // A lost account-write response is ambiguous. Subsequent clicks only read
+  // this attempt's receipt, even if another callback is pasted into the form.
+  async function submitExcelCallback(write: (receipt: string) => Promise<boolean>, accountID?: number): Promise<boolean> {
+    if (excelSaving.value) return false
+    const checking = Boolean(excelReceipt.value)
+    const receipt = excelReceipt.value || Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, '0')).join('')
+    excelReceipt.value = receipt
+    excelSaving.value = true
+    try {
+      if (!checking) {
+        try {
+          if (await write(receipt)) return excelReceipt.value === receipt
+        } catch (err) {
+          if (excelReceipt.value === receipt) error.value = extractApiErrorMessage(err, t('admin.accounts.openai.excelSaveUnconfirmed'))
+        }
+      }
+      if (excelReceipt.value !== receipt) return false
+      const saved = await adminAPI.accounts.getExcelAuthorizationResult(receipt, accountID)
+      if (excelReceipt.value !== receipt) return false
+      if (!saved && !error.value) error.value = t('admin.accounts.openai.excelSaveUnconfirmed')
+      return saved
+    } catch {
+      if (excelReceipt.value === receipt) error.value = t('admin.accounts.openai.excelSaveUnconfirmed')
+      return false
+    } finally {
+      if (excelReceipt.value === receipt) excelSaving.value = false
+    }
+  }
+
   // Reset state
   const resetState = () => {
+    excelReceipt.value = ''
+    excelSaving.value = false
     authUrl.value = ''
     sessionId.value = ''
     oauthState.value = ''
@@ -56,6 +90,8 @@ export function useOpenAIOAuth() {
     redirectUri?: string,
     oauthProfile?: 'codex' | 'excel'
   ): Promise<boolean> => {
+    if (excelSaving.value) return false
+    excelReceipt.value = ''
     loading.value = true
     authUrl.value = ''
     sessionId.value = ''
@@ -237,6 +273,9 @@ export function useOpenAIOAuth() {
     error,
     // Methods
     resetState,
+    excelReceipt,
+    excelSaving,
+    submitExcelCallback,
     generateAuthUrl,
     exchangeAuthCode,
     validateRefreshToken,

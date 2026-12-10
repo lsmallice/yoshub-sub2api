@@ -124,6 +124,14 @@ func (r *ungroupedRefreshRepo) SetError(_ context.Context, id int64, message str
 	return nil
 }
 
+func (r *ungroupedRefreshRepo) ClearTempUnschedulable(_ context.Context, id int64) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.accounts[id].TempUnschedulableUntil = nil
+	r.accounts[id].TempUnschedulableReason = ""
+	return nil
+}
+
 func (r *ungroupedRefreshRepo) SetTempUnschedulable(_ context.Context, id int64, until time.Time, reason string) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -228,9 +236,10 @@ func TestUngroupedRefreshInitializesFreshTokensAndPersistsQuotaWithoutChangingPr
 	until := time.Now().Add(time.Hour)
 	repo.accounts[9].TempUnschedulableUntil = &until
 	s.processUngroupedRefreshContext(context.Background())
-	require.Equal(t, []int64{1, 2}, executor.calls)
-	require.Equal(t, []int64{1, 2}, quota.calls)
-	for _, id := range []int64{1, 2} {
+	require.Nil(t, repo.accounts[9].TempUnschedulableUntil, "successful OAuth refresh clears legacy temporary state")
+	require.Equal(t, []int64{1, 2, 9}, executor.calls)
+	require.Equal(t, []int64{1, 2, 9}, quota.calls)
+	for _, id := range []int64{1, 2, 9} {
 		account := repo.accounts[id]
 		require.Equal(t, "fresh-access", account.GetOpenAIAccessToken())
 		require.Equal(t, "preserved", account.Credentials["preset_field"])
@@ -250,14 +259,14 @@ func TestUngroupedRefreshInitializesFreshTokensAndPersistsQuotaWithoutChangingPr
 	}
 
 	s.processUngroupedRefreshContext(context.Background())
-	require.Len(t, executor.calls, 2, "overlapping/restarted scans must not rotate a fresh token again")
-	require.Len(t, quota.calls, 2)
+	require.Len(t, executor.calls, 3, "overlapping/restarted scans must not rotate a fresh token again")
+	require.Len(t, quota.calls, 3)
 	repo.accounts[1].Credentials[ungroupedOpenAIRefreshAtKey] = time.Now().Add(-time.Minute).UnixMilli()
 	repo.accounts[1].Extra[ungroupedOpenAIQuotaAtKey] = time.Now().Add(-time.Minute).UTC().Format(time.RFC3339Nano)
 	repo.accounts[2].GroupIDs = []int64{91}
 	s.processUngroupedRefreshContext(context.Background())
-	require.Equal(t, []int64{1, 2, 1}, executor.calls)
-	require.Equal(t, []int64{1, 2, 1}, quota.calls)
+	require.Equal(t, []int64{1, 2, 9, 1}, executor.calls)
+	require.Equal(t, []int64{1, 2, 9, 1}, quota.calls)
 }
 
 func TestUngroupedRefreshRechecksAssignmentUnderCredentialLock(t *testing.T) {

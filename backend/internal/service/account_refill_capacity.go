@@ -149,6 +149,9 @@ func (s *AccountRefillService) sampleCapacity(ctx context.Context) {
 		return
 	}
 	state, err := decodeAccountRefillState(raw)
+	if err == nil {
+		s.publishRefillEmergency(&state)
+	}
 	if err != nil || !state.Config.MonitorEnabled || state.Config.Mode != "capacity" || state.Config.GroupID <= 0 {
 		s.resetCapacityObservation()
 		return

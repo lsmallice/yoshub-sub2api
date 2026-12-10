@@ -172,6 +172,10 @@ func (a *refillTestAccounts) CreateAccountWithProxySelection(ctx context.Context
 	return a.CreateAccount(ctx, in)
 }
 
+func (a *refillTestAccounts) ListAllWithFilters(context.Context, string, string, string, string, int64, string) ([]Account, error) {
+	return a.accounts, nil
+}
+
 func (a *refillTestAccounts) ListByGroup(context.Context, int64) ([]Account, error) {
 	var out []Account
 	for _, v := range a.accounts {

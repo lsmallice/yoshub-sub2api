@@ -146,7 +146,7 @@ func TestHandleUpstreamError_NonCNAccessTerminated403KeepsGenericPath(t *testing
 	account := &Account{
 		ID:       402,
 		Platform: PlatformOpenAI,
-		Type:     AccountTypeOAuth,
+		Type:     AccountTypeAPIKey,
 	}
 
 	shouldDisable := runKimi403(service, account, kimiWeeklyQuotaExhaustedBody)

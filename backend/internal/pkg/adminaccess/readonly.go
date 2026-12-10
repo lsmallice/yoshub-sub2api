@@ -35,6 +35,7 @@ var readOnlyGETRoutes = wordSet(`
 /accounts /accounts/:id /accounts/:id/stats /accounts/:id/usage /accounts/:id/today-stats
 /accounts/:id/temp-unschedulable /accounts/:id/scheduled-test-plans
 /accounts/upstream-billing-rates /accounts/upstream-billing-probe/settings
+/accounts/scheduling-optimization
 /accounts/antigravity/default-model-mapping /scheduled-test-plans/:id/results
 /proxies /proxies/all /proxies/:id /proxies/:id/stats /proxies/:id/accounts
 /announcements /announcements/:id /announcements/:id/read-status
@@ -74,6 +75,7 @@ var readOnlyGETRoutes = wordSet(`
 var readOnlyPOSTRoutes = wordSet(`
 /dashboard/users-usage /dashboard/api-keys-usage
 /accounts/usage/batch /accounts/today-stats/batch /accounts/lifetime-stats/batch
+/accounts/scheduling-metadata
 /user-attributes/batch
 `)
 

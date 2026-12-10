@@ -42,6 +42,7 @@ func TestReadOnlyAdminRejectsEveryRegisteredManagementMutation(t *testing.T) {
 		"/api/v1/admin/dashboard/users-usage": true, "/api/v1/admin/dashboard/api-keys-usage": true,
 		"/api/v1/admin/accounts/usage/batch": true, "/api/v1/admin/accounts/today-stats/batch": true,
 		"/api/v1/admin/accounts/lifetime-stats/batch": true, "/api/v1/admin/user-attributes/batch": true,
+		"/api/v1/admin/accounts/scheduling-metadata": true,
 	}
 	checked := 0
 	for _, route := range r.Routes() {

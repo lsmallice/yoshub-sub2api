@@ -614,7 +614,7 @@ export default {
       today: 'Today',
       total: 'Last 30d',
       sortBy: 'Sort By',
-      sortCurrentPageOnly: 'Sorts current page only',
+      sortAllMatchingUsers: 'Sorts all matching users',
       noSubscription: 'No subscription',
       publicGroupCount: '+{count} public',
       exclusiveLabel: 'exclusive',
@@ -971,11 +971,12 @@ export default {
         reasoningEffortFrom: 'Request value',
         reasoningEffortTo: 'Forwarded value',
         reasoningEffortToDeny: 'Deny',
-        reasoningEffortFromPlaceholder: 'Select A',
+        reasoningEffortFromPlaceholder: 'Select or enter a request value, e.g. hight',
+        reasoningEffortFromCustom: 'Use custom value',
         reasoningEffortToPlaceholder: 'Select B',
         fromRequired: 'Select request value A',
         toRequired: 'Select forwarded value B',
-        unsupportedFrom: 'Request value is not supported by this platform',
+        unsupportedFrom: 'Use 1–64 characters without control characters on a platform that supports reasoning mappings',
         unsupportedTo: 'Forwarded value is not supported by this platform',
         unsupportedMatchType: 'Match type must be exact, prefix, or suffix',
         duplicateFrom: 'Request value A must be unique within the same model scope',
@@ -1073,6 +1074,7 @@ export default {
         minimax: 'MiniMax',
         opencode_go: 'OpenCode',
         typesafe: 'TypeSafe / Jev',
+        ollama_cloud: 'Ollama Cloud',
         composite: 'Composite',
       },
       deleteConfirm:
@@ -1134,7 +1136,7 @@ export default {
         title: 'Per-model group pricing',
         description: 'Overrides channel and built-in prices for matching models. Long-context tiers come from official presets — do not enter custom intervals. Use per-request tiers such as realtime, tts, and stt for audio.',
         longContext: 'Enable long-context tier pricing',
-        longContextHint: 'When checked, channel intervals or official preset tiers apply. Otherwise the first tier is used unless the account explicitly enables long-context billing.',
+        longContextHint: 'When checked, channel intervals or official preset tiers apply. OpenAI customer pricing follows this group setting, independently of account subscription exemptions.',
         add: 'Add model price'
       },
       voicePricing: {
@@ -1199,7 +1201,9 @@ export default {
         searchEmpty: 'No matching accounts',
         fallback: 'Fall back to the scheduler when all pinned accounts are unavailable',
         fallbackHint: 'Off: return 503 / the upstream error. On: fall back to the existing scheduler path.',
-        selectAtLeastOne: 'Select at least one account after enabling pinned accounts'
+        selectAtLeastOne: 'Select at least one account after enabling pinned accounts',
+        keepHiddenAutoModes: 'Keep upstream-hidden Codex automatic modes',
+        keepHiddenAutoModesHint: 'Keep automatic modes such as codex-auto-review that upstream already hides from the model picker instead of removing them. Codex then reviews approvals with its dedicated reviewer model, and an otherwise unchanged upstream manifest keeps its ETag. Off by default.'
       },
       compositeRoutes: {
         action: 'Routes',
@@ -1216,6 +1220,7 @@ export default {
         matchType: 'Match',
         endpoint: 'Endpoint',
         targetPlatform: 'Target Platform',
+        candidatePlatforms: 'Candidate Platforms',
         upstreamModel: 'Upstream Model',
         upstreamModelHint: 'Leave empty to pass the original requested model through: under prefix match each matched model forwards verbatim (e.g. deepseek-v4-flash and deepseek-v4-pro each forwarded as-is); set a value to forward every matched request to that fixed model.',
         notes: 'Notes',
@@ -1248,6 +1253,8 @@ export default {
         },
         sources: {
           route: 'Route',
+          accountModel: 'Account Mapping',
+          accountPool: 'Account Pool',
           detector: 'Detector'
         }
       },
@@ -1306,7 +1313,7 @@ export default {
         forceUltrafast: 'Force Ultra Fast (ultrafast)',
         ultrafastHint: 'Forces service_tier=ultrafast on supported models. Pro 200 includes GPT-6.2 Sol Ultra Fast; Pro 500 includes Sol and Astra. Other subscriptions follow the tiers advertised by the account. When Ultra Fast is unavailable, Force Fast uses Fast; otherwise the client tier is kept. GPT-6.2 defaults to 3× Standard before March 1, 2027 (Pacific time), then 6×. GPT-6 Astra and GPT-6.1 Sol default to 6×. Channel pricing can override the multiplier. Free Fast / Ultra Fast keeps the customer at Standard. Global tier policies still apply; reconnect existing WebSocket sessions.',
         filter: 'Filter service_tier',
-        filterHint: 'Removes service_tier, including Fast, Ultrafast and Flex. Turns off both forced modes. Global block rules still apply; the upstream default determines the final tier.',
+        filterHint: 'Removes service_tier, including Fast, Ultrafast and Flex. Turns off both forced modes. Customers pay Standard. Account Force Fast may still accelerate upstream at the operator’s expense. Global block rules still apply.',
         free: 'Free Fast / Ultrafast',
         freeHint: 'Fast and Ultrafast requests in this group keep their respective speed tier, but customers are charged the equivalent Standard price.'
       },

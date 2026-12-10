@@ -96,6 +96,9 @@ func TestGatewayCompatibilityHandlersReasoningEffortPolicy(t *testing.T) {
 				}{
 					{name: "ceiling", effort: "high", ceiling: "medium", want: "medium"},
 					{name: "mapping", effort: "high", mappings: []service.ReasoningEffortMapping{{From: "high", To: "low"}}, want: "low"},
+					{name: "custom mapping", effort: "hight", mappings: []service.ReasoningEffortMapping{{From: "hight", To: "high"}}, want: "high"},
+					{name: "custom mapping then ceiling", effort: "HIGHT", ceiling: "medium", mappings: []service.ReasoningEffortMapping{{From: "hight", To: "high"}}, want: "medium"},
+					{name: "deny custom mapping", effort: "hight", mappings: []service.ReasoningEffortMapping{{From: "hight", To: "deny"}}, denied: true},
 					{name: "mapping then ceiling", effort: "low", ceiling: "medium", mappings: []service.ReasoningEffortMapping{{From: "low", To: "high"}}, want: "medium"},
 					{name: "model mapping", effort: "high", mappings: []service.ReasoningEffortMapping{{From: "high", To: "low", MatchType: "exact", Model: model}}, want: "low"},
 					{name: "other model mapping", effort: "high", mappings: []service.ReasoningEffortMapping{{From: "high", To: "low", MatchType: "exact", Model: "other-model"}}, want: "high"},
@@ -190,7 +193,13 @@ func TestGatewayCompatibilityHandlersReasoningEffortPolicy(t *testing.T) {
 						if tc.effort == "" {
 							require.Nil(t, usage.RequestedReasoningEffort)
 						} else {
-							require.Equal(t, &tc.effort, usage.RequestedReasoningEffort)
+							requested := service.CanonicalRequestedReasoningEffort(body, model)
+							if requested == nil {
+								// Existing billing records use the forwarded effort when
+								// the client's custom spelling is not a known level.
+								requested = &tc.want
+							}
+							require.Equal(t, requested, usage.RequestedReasoningEffort)
 							require.Equal(t, &tc.want, usage.ReasoningEffort)
 						}
 					})

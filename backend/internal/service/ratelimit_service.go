@@ -21,6 +21,7 @@ import (
 
 // RateLimitService 处理限流和过载状态管理
 type RateLimitService struct {
+	accountRiskStore      AccountRiskStore
 	accountRepo           AccountRepository
 	usageRepo             UsageLogRepository
 	cfg                   *config.Config
@@ -182,6 +183,9 @@ func (s *RateLimitService) ApplyAccountSchedulingThreshold(ctx context.Context, 
 		s.applyAnthropicFableSchedulingThreshold(ctx, account, thresholds, now)
 		return false
 	}
+	if s.apiFallbackExempt(ctx, account) {
+		return false
+	}
 	if _, override := accountSchedulingThresholdOverride(account); override {
 		blocked := true
 		var err error
@@ -338,6 +342,13 @@ const (
 // CheckErrorPolicy 检查自定义错误码和临时不可调度规则。
 // 自定义错误码开启时覆盖后续所有逻辑（包括临时不可调度）。
 func (s *RateLimitService) CheckErrorPolicy(ctx context.Context, account *Account, statusCode int, responseBody []byte, requestedModel ...string) ErrorPolicyResult {
+	if s.apiFallbackExempt(ctx, account) {
+		return ErrorPolicySkipped
+	}
+	if account != nil && account.Platform == PlatformOpenAI {
+		statusCode = openAIConcurrentRequestStatus(statusCode, responseBody)
+		responseBody = openAIConcurrentRequestClientBody(responseBody)
+	}
 	if account != nil && account.Platform == PlatformOpenAI && isOpenAICyberAccessDenied(statusCode, responseBody) {
 		return ErrorPolicySkipped
 	}
@@ -372,6 +383,13 @@ func (s *RateLimitService) CheckErrorPolicy(ctx context.Context, account *Accoun
 // HandleUpstreamError 处理上游错误响应，标记账号状态
 // 返回是否应该停止该账号的调度
 func (s *RateLimitService) HandleUpstreamError(ctx context.Context, account *Account, statusCode int, headers http.Header, responseBody []byte, requestedModel ...string) (shouldDisable bool) {
+	if s.apiFallbackExempt(ctx, account) {
+		return false
+	}
+	if account != nil && account.Platform == PlatformOpenAI {
+		statusCode = openAIConcurrentRequestStatus(statusCode, responseBody)
+		responseBody = openAIConcurrentRequestClientBody(responseBody)
+	}
 	if account != nil && account.Platform == PlatformOpenAI && isOpenAICyberAccessDenied(statusCode, responseBody) {
 		return false
 	}
@@ -1021,6 +1039,9 @@ func (s *RateLimitService) GeminiCooldown(ctx context.Context, account *Account)
 
 // handleAuthError 处理认证类错误(401/403)，停止账号调度
 func (s *RateLimitService) handleAuthError(ctx context.Context, account *Account, errorMsg string) {
+	if s.apiFallbackExempt(ctx, account) {
+		return
+	}
 	s.notifyAccountSchedulingBlocked(account, time.Time{}, "auth_error")
 	if err := s.accountRepo.SetError(ctx, account.ID, errorMsg); err != nil {
 		slog.Warn("account_set_error_failed", "account_id", account.ID, "error", err)
@@ -2486,6 +2507,9 @@ func (s *RateLimitService) GetTempUnschedStatus(ctx context.Context, accountID i
 }
 
 func (s *RateLimitService) HandleTempUnschedulable(ctx context.Context, account *Account, statusCode int, responseBody []byte, requestedModel ...string) bool {
+	if s.apiFallbackExempt(ctx, account) {
+		return false
+	}
 	if account == nil {
 		return false
 	}
@@ -2503,6 +2527,9 @@ func (s *RateLimitService) HandleTempUnschedulable(ctx context.Context, account 
 }
 
 func (s *RateLimitService) HandleOpenAIImageRateLimit(ctx context.Context, account *Account, statusCode int, headers http.Header, responseBody []byte) bool {
+	if s.apiFallbackExempt(ctx, account) {
+		return false
+	}
 	if s == nil || account == nil || s.accountRepo == nil {
 		return false
 	}
@@ -2564,6 +2591,9 @@ func (s *RateLimitService) HandleOpenAICodexSparkRateLimit(ctx context.Context, 
 }
 
 func (s *RateLimitService) HandleOpenAIImageCapabilityLoss(ctx context.Context, account *Account, statusCode int, responseBody []byte) bool {
+	if s.apiFallbackExempt(ctx, account) {
+		return false
+	}
 	if s == nil || account == nil || s.accountRepo == nil {
 		return false
 	}
@@ -2695,8 +2725,13 @@ const tempUnschedMessageMaxBytes = 2048
 // to fail the current attempt over to another account; the scheduler skips the
 // (account, model) pair via IsSchedulableForModelWithContext until the
 // cooldown expires, instead of re-selecting an account that can never serve
-// the model.
+// the model. A pool-mode account (without custom error codes) still fails the
+// current attempt over, but no cooldown is written: the pool may serve the model
+// again as soon as its members recover, so local state must not lock it out.
 func (s *RateLimitService) HandleUpstreamModelNotFound(ctx context.Context, account *Account, requestedModel string, statusCode int, responseBody []byte) bool {
+	if s.apiFallbackExempt(ctx, account) {
+		return false
+	}
 	if s == nil || account == nil || s.accountRepo == nil {
 		return false
 	}
@@ -2720,6 +2755,18 @@ func (s *RateLimitService) HandleUpstreamModelNotFound(ctx context.Context, acco
 		return false
 	}
 	if shouldSkipCodexPlanGatedImageModelCooldown(ctx, reason, requestedModel, modelKey) {
+		return true
+	}
+	if account.IsPoolMode() && !account.IsCustomErrorCodesEnabled() {
+		// Pool mode only skips the default cooldown. A temporary-unschedulable
+		// rule the admin configured explicitly still applies, matching the
+		// pool-mode branch of HandleUpstreamError.
+		ruleCtx := withTempUnschedulableModel(ctx, []string{requestedModel})
+		if tempUnschedRulesApply(account, statusCode, responseBody, tempUnschedulableModel(ruleCtx, nil)) &&
+			s.tryTempUnschedulable(ruleCtx, account, statusCode, responseBody) {
+			return true
+		}
+		slog.Info("upstream_model_not_found_pool_mode_cooldown_skipped", "account_id", account.ID, "model", modelKey, "reason", reason)
 		return true
 	}
 	resetAt := time.Now().Add(cooldown)
@@ -3041,6 +3088,9 @@ func truncateTempUnschedMessage(body []byte, maxBytes int) string {
 // 根据系统设置决定是否标记账户为临时不可调度或错误状态
 // 返回是否应该停止该账号的调度
 func (s *RateLimitService) HandleStreamTimeout(ctx context.Context, account *Account, model string) bool {
+	if s.apiFallbackExempt(ctx, account) {
+		return false
+	}
 	if account == nil {
 		return false
 	}

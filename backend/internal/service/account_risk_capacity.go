@@ -8,16 +8,28 @@ import (
 
 func (s *AccountRiskService) tickCapacity(ctx context.Context, state *AccountRiskState, r *AccountRiskRule, pool []Account, previousAt, now time.Time, scheduling AccountRiskScheduling) (*accountRiskJob, error) {
 	o := &r.Observation
+	if !r.Config.CapacityEnabled {
+		o.CapacityChecks = nil
+		o.First, o.Second, o.NextProbeAt = nil, nil, nil
+		riskReset(o, "waiting", "容量异常检测已关闭")
+		if r.Config.ProbeEnabled && r.Config.ProbeScope == "all" {
+			o.Mode = "scheduled"
+		}
+		return nil, nil
+	}
 	requests := make([]AccountWithConcurrency, 0, len(pool))
 	checks := make(map[int64]*AccountRiskCapacityCheck, len(pool))
 	positions := make(map[int64]int, len(pool))
+	capacities := make(map[int64]int, len(pool))
 	for i := range pool {
 		a := &pool[i]
 		positions[a.ID] = i
-		if a.Concurrency <= 0 {
+		capacity := s.riskSchedulingCapacity(ctx, r.GroupID, a)
+		if capacity <= 0 {
 			continue
 		}
-		sig := riskAccountSignature(a)
+		capacities[a.ID] = capacity
+		sig := riskCapacitySignature(a, capacity)
 		check := o.CapacityChecks[a.ID]
 		if check == nil || check.TargetSignature != sig {
 			check = &AccountRiskCapacityCheck{TargetSignature: sig}
@@ -27,7 +39,7 @@ func (s *AccountRiskService) tickCapacity(ctx context.Context, state *AccountRis
 			}
 		}
 		checks[a.ID] = check
-		requests = append(requests, AccountWithConcurrency{ID: a.ID, MaxConcurrency: a.Concurrency})
+		requests = append(requests, AccountWithConcurrency{ID: a.ID, MaxConcurrency: capacity})
 	}
 	o.CapacityChecks = checks // Drop removed accounts and bound persisted state to the eligible pool.
 	o.First, o.Second = nil, nil
@@ -51,8 +63,9 @@ func (s *AccountRiskService) tickCapacity(ctx context.Context, state *AccountRis
 			riskReset(o, "unavailable", "容量采样缺失，本次不判定")
 			return nil, nil
 		}
-		check.Target = AccountRiskLoad{AccountID: a.ID, Name: a.Name, Priority: a.SchedulingPriority(), Used: load.CurrentConcurrency, Capacity: a.Concurrency,
-			Percent: 100 * float64(load.CurrentConcurrency) / float64(a.Concurrency)}
+		capacity := capacities[a.ID]
+		check.Target = AccountRiskLoad{AccountID: a.ID, Name: a.Name, Priority: a.SchedulingPriority(), Used: load.CurrentConcurrency, Capacity: capacity,
+			Percent: 100 * float64(load.CurrentConcurrency) / float64(capacity)}
 	}
 
 	// Walk priority tiers backwards in O(n). A full account only serves as
@@ -164,4 +177,26 @@ func (s *AccountRiskService) tickCapacity(ctx context.Context, state *AccountRis
 	due.NextProbeAt = o.NextProbeAt
 	o.Message = fmt.Sprintf("正在复测账号 #%d，后位高负载账号 #%d", due.Target.AccountID, due.Reference.AccountID)
 	return job, nil
+}
+
+// Capacity incidents use the same group-specific cap as admission. Refill demand
+// intentionally continues to use saved concurrency, excluding emergency boosts.
+func (s *AccountRiskService) riskSchedulingCapacity(ctx context.Context, groupID int64, a *Account) int {
+	if limits, ok := s.loads.(interface {
+		AccountSchedulingConcurrency(context.Context, int64, *Account) int
+	}); ok {
+		return limits.AccountSchedulingConcurrency(ctx, groupID, a)
+	}
+	return a.Concurrency
+}
+
+func riskCapacitySignature(a *Account, capacity int) string {
+	if capacity == a.Concurrency {
+		return riskAccountSignature(a)
+	}
+	return fmt.Sprintf("%s/cap=%d;", riskAccountSignature(a), capacity)
+}
+
+func (s *AccountRiskService) riskCapacityAccountSignature(ctx context.Context, groupID int64, a *Account) string {
+	return riskCapacitySignature(a, s.riskSchedulingCapacity(ctx, groupID, a))
 }

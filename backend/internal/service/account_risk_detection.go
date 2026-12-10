@@ -55,6 +55,7 @@ type AccountRiskConfig struct {
 	RateLimit429Threshold     int    `json:"rate_limit_429_threshold"`
 	Enabled                   bool   `json:"enabled"`
 	NotifyEnabled             bool   `json:"notify_enabled"`
+	CapacityEnabled           bool   `json:"capacity_enabled"`
 	CapacityNotifyOnly        bool   `json:"capacity_notify_only"`
 	ProbeEnabled              bool   `json:"probe_enabled"`
 	ProbeScope                string `json:"probe_scope"`
@@ -76,15 +77,15 @@ type AccountRiskConfig struct {
 }
 
 func DefaultAccountRiskConfig() AccountRiskConfig {
-	return AccountRiskConfig{CustomErrorWindowSeconds: 60, CustomErrorThreshold: 20, RateLimit429Enabled: true, RateLimit429WindowSeconds: 60, RateLimit429Threshold: 20, RateLimit429ConcurrencyLimit: 1, ProbeEnabled: true, ProbeScope: "single", Probe429MaxRetries: 3, ModelMismatchAction: "off", FirstBelowPercent: 60, SecondAtLeastPercent: 90, SustainSeconds: 10, ProbeIntervalSeconds: 300,
+	return AccountRiskConfig{CapacityEnabled: true, CustomErrorWindowSeconds: 60, CustomErrorThreshold: 20, RateLimit429Enabled: true, RateLimit429WindowSeconds: 60, RateLimit429Threshold: 20, RateLimit429ConcurrencyLimit: 1, ProbeEnabled: true, ProbeScope: "single", Probe429MaxRetries: 3, ModelMismatchAction: "off", FirstBelowPercent: 60, SecondAtLeastPercent: 90, SustainSeconds: 10, ProbeIntervalSeconds: 300,
 		ProbePrompt: "请只回复数字 21，不要输出其他内容。", ExpectedText: "21", Model: "gpt-6.1-sol", ReasoningEffort: "high"}
 }
 
 // Missing fields in persisted rules and older API clients retain the existing
-// single-account schedule. An explicit false must survive a save/reload.
+// capacity detection and single-account schedule. An explicit false must survive a save/reload.
 func (c *AccountRiskConfig) UnmarshalJSON(data []byte) error {
 	type configAlias AccountRiskConfig
-	decoded := configAlias{ProbeEnabled: true, ProbeScope: "single", RateLimit429ConcurrencyLimit: 1}
+	decoded := configAlias{CapacityEnabled: true, ProbeEnabled: true, ProbeScope: "single", RateLimit429ConcurrencyLimit: 1}
 	// The original probe switch also sent 401 alerts. Only an absent new
 	// field inherits it, so explicitly disabling alerts survives reload.
 	var fields struct {
@@ -165,10 +166,10 @@ func (c AccountRiskConfig) Validate() error {
 	if !slices.Contains([]string{"", "off", "stop", "notify_only"}, c.ModelMismatchAction) {
 		return errors.New("模型响应不一致的处理方式无效")
 	}
-	if c.FirstBelowPercent < 1 || c.FirstBelowPercent > 100 || c.SecondAtLeastPercent < 1 || c.SecondAtLeastPercent > 100 || c.FirstBelowPercent > c.SecondAtLeastPercent {
+	if c.CapacityEnabled && (c.FirstBelowPercent < 1 || c.FirstBelowPercent > 100 || c.SecondAtLeastPercent < 1 || c.SecondAtLeastPercent > 100 || c.FirstBelowPercent > c.SecondAtLeastPercent) {
 		return errors.New("容量阈值须为 1–100%，待检测账号阈值不能大于后位账号阈值")
 	}
-	if c.SustainSeconds < 1 || c.SustainSeconds > 3600 || c.ProbeIntervalSeconds < 10 || c.ProbeIntervalSeconds > 86400 {
+	if (c.CapacityEnabled && (c.SustainSeconds < 1 || c.SustainSeconds > 3600)) || c.ProbeIntervalSeconds < 10 || c.ProbeIntervalSeconds > 86400 {
 		return errors.New("持续时间须为 1–3600 秒，测试间隔须为 10–86400 秒")
 	}
 	if strings.TrimSpace(c.ProbePrompt) == "" || len(c.ProbePrompt) > 8192 || strings.TrimSpace(c.ExpectedText) == "" || len(c.ExpectedText) > 256 {
@@ -314,10 +315,13 @@ type accountRiskLoads interface {
 	AcquireAccountSlot(context.Context, int64, int) (*AcquireResult, error)
 }
 type AccountRiskProbeResult struct {
-	Completed    bool
-	Text         string
-	InputTokens  int
-	OutputTokens int
+	Completed       bool
+	Text            string
+	InputTokens     int
+	OutputTokens    int
+	CacheReadTokens int
+	UsageReported   bool
+	ServiceTier     string
 	// Only an actual HTTP response can populate UpstreamStatus. Local slot
 	// exhaustion, transport errors and error text never count as a 401 or 429.
 	UpstreamStatus        int
@@ -605,6 +609,7 @@ func (s *AccountRiskService) tick(ctx context.Context, now time.Time) ([]*accoun
 				riskReset(o, "unavailable", "账号或分组读取失败，本次不判定")
 				continue
 			}
+			pool = slices.DeleteFunc(pool, func(a Account) bool { return IsAccountRiskAPIFallback(state, &a) })
 			o.EligibleAccounts = len(pool)
 			if !r.Config.ProbeEnabled || r.Config.ProbeScope != "all" {
 				o.ScheduledChecks = nil
@@ -693,13 +698,16 @@ func reserveAccountRiskProbe(state *AccountRiskState, r *AccountRiskRule, accoun
 // A capacity probe belongs to the same ordered pair that triggered it. A
 // single-account probe remains valid only while that account is the sole target.
 // An all-account probe depends only on its own account, never on a peer's result.
-func (s *AccountRiskService) probeAccount(ctx context.Context, job *accountRiskJob, now time.Time) (*Account, error) {
+func (s *AccountRiskService) probeAccount(ctx context.Context, job *accountRiskJob, now time.Time, states ...*AccountRiskState) (*Account, error) {
 	if job.pauseToken != "" {
 		return s.pausedProbeAccount(ctx, job.pending.GroupID, job.account.ID, job.pauseToken, job.signature, now)
 	}
 	pool, err := s.candidates(ctx, job.pending.GroupID, now)
 	if err != nil {
 		return nil, err
+	}
+	if len(states) > 0 {
+		pool = slices.DeleteFunc(pool, func(a Account) bool { return IsAccountRiskAPIFallback(states[0], &a) })
 	}
 	if job.pending.Kind == accountRiskProbeCapacity {
 		for i := range pool {
@@ -708,7 +716,7 @@ func (s *AccountRiskService) probeAccount(ctx context.Context, job *accountRiskJ
 			}
 			for j := i + 1; j < len(pool); j++ {
 				if pool[j].ID == job.referenceID && pool[j].SchedulingPriority() != pool[i].SchedulingPriority() &&
-					riskAccountSignature(&pool[i])+riskAccountSignature(&pool[j]) == job.signature {
+					s.riskCapacityAccountSignature(ctx, job.pending.GroupID, &pool[i])+s.riskCapacityAccountSignature(ctx, job.pending.GroupID, &pool[j]) == job.signature {
 					return &pool[i], nil
 				}
 			}
@@ -795,7 +803,7 @@ func (s *AccountRiskService) finishProbe(ctx context.Context, job *accountRiskJo
 		stop = s.fallbackBeforeRiskStop(ctx, state, stop, now)
 		released := releaseRiskProbe(state, job.pending)
 		r := state.Rules[job.pending.GroupID]
-		if r == nil {
+		if r == nil || IsAccountRiskAPIFallback(state, &job.account) || (job.pending.Kind == accountRiskProbeCapacity && !r.Config.CapacityEnabled) {
 			return nil
 		}
 		current := released && r.Config.Enabled && r.Revision == job.pending.Revision && (!isScheduledRiskProbe(job.pending.Kind) || r.Config.ProbeEnabled) && (!observed401 || job.pending.ExpiresAt.After(now))
@@ -852,7 +860,7 @@ func (s *AccountRiskService) finishProbe(ctx context.Context, job *accountRiskJo
 		if o.ProbeSignature == job.signature {
 			o.NextProbeAt = riskAfter(now, r.Config.ProbeIntervalSeconds)
 		}
-		if check := o.CapacityChecks[job.account.ID]; job.pending.Kind == accountRiskProbeCapacity && check != nil && check.TargetSignature == riskAccountSignature(&job.account) {
+		if check := o.CapacityChecks[job.account.ID]; job.pending.Kind == accountRiskProbeCapacity && check != nil && check.TargetSignature == s.riskCapacityAccountSignature(ctx, job.pending.GroupID, &job.account) {
 			check.NextProbeAt = riskAfter(now, r.Config.ProbeIntervalSeconds)
 			check.LastProbeAt = &now
 		}
@@ -865,7 +873,7 @@ func (s *AccountRiskService) finishProbe(ctx context.Context, job *accountRiskJo
 		o.OutputTokens = result.OutputTokens
 		if auth401 {
 			var applyErr error
-			authOwner, cooldownUntil, applyErr = s.applyProbe401(ctx, r, stop, job, result.auth401, now)
+			authOwner, cooldownUntil, applyErr = s.applyProbe401(ctx, r, stop, job, result.auth401, now, state)
 			recorded = authOwner != nil || record401
 			return applyErr
 		}
@@ -878,7 +886,7 @@ func (s *AccountRiskService) finishProbe(ctx context.Context, job *accountRiskJo
 			o.LastProbeResult = "检测未完成（网络、上游错误或账号繁忙），未据此停调度"
 			return nil
 		}
-		account, err := s.probeAccount(ctx, job, now)
+		account, err := s.probeAccount(ctx, job, now, state)
 		if err != nil {
 			o.LastProbeResult = "账号或分组已变化，本次结果作废"
 			return nil

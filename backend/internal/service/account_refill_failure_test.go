@@ -57,7 +57,7 @@ func failureRefillHarness(t *testing.T) (*AccountRefillService, *refillTestStore
 	return s, store, p, accounts
 }
 
-func TestRefillFailureReplacementSharesDemandAndPreservesRotation(t *testing.T) {
+func TestRefillFailureReplacementSharesDemandAndAdvancesRotation(t *testing.T) {
 	s, store, p, accounts := failureRefillHarness(t)
 	ctx := context.Background()
 	require.NoError(t, s.run(ctx, false))
@@ -81,11 +81,11 @@ func TestRefillFailureReplacementSharesDemandAndPreservesRotation(t *testing.T) 
 		require.Len(t, p.orders, attempt+1, "normal demand and replacement must reserve only one order")
 		latest := p.orders[len(p.orders)-1]
 		require.NotEqual(t, previous.ID, latest.ID)
-		require.Equal(t, first.Plan, latest.Plan)
-		require.Contains(t, latest.ReasonDetail, "不推进套餐轮转")
+		require.Equal(t, []string{"pro5x", "pro20x"}[attempt-1], latest.Plan)
+		require.Contains(t, latest.ReasonDetail, "正常推进轮转")
 		v, err := s.View(ctx)
 		require.NoError(t, err)
-		require.Equal(t, 1, v.RotationCursor)
+		require.Equal(t, (attempt+1)%2, v.RotationCursor)
 		require.Equal(t, attempt+1, v.Daily.Count)
 		require.Equal(t, 60.0, v.Daily.Points, "each failure releases only its own reservation")
 		for tick := 0; tick < 3; tick++ {
@@ -130,7 +130,7 @@ func TestRefillFailureReplacementKeepsUnknownSubmissionIdempotent(t *testing.T) 
 	require.NoError(t, err)
 	require.Len(t, v.Jobs, 2)
 	require.Equal(t, 2, v.Daily.Count)
-	require.Equal(t, 1, v.RotationCursor)
+	require.Zero(t, v.RotationCursor)
 }
 
 func TestRefillFailureReplacementRequiresConfirmedFailure(t *testing.T) {
@@ -208,7 +208,7 @@ func TestRefillFailureReplacementUsesExistingGuards(t *testing.T) {
 	}
 }
 
-func TestRefillFailureReplacementPausesWithoutLosingPlanWhenDemandRecovers(t *testing.T) {
+func TestRefillFailureReplacementPausesWithoutLosingLinkWhenDemandRecovers(t *testing.T) {
 	for _, slowCatalog := range []bool{false, true} {
 		t.Run(map[bool]string{false: "before-check", true: "during-provider-call"}[slowCatalog], func(t *testing.T) {
 			s, store, p, accounts := failureRefillHarness(t)
@@ -227,11 +227,11 @@ func TestRefillFailureReplacementPausesWithoutLosingPlanWhenDemandRecovers(t *te
 			v, err := s.View(ctx)
 			require.NoError(t, err)
 			require.True(t, v.Jobs[0].ReplacementPending)
-			require.Equal(t, "pro20x", v.NextPlan)
+			require.Equal(t, "pro5x", v.NextPlan)
 			p.afterCatalog, accounts.accounts = nil, nil
 			refillDue(t, store)
 			require.NoError(t, s.run(ctx, false))
-			require.Equal(t, "pro20x", p.orders[1].Plan, "a later shortage must finish the unsuccessful slot")
+			require.Equal(t, "pro5x", p.orders[1].Plan, "a later shortage must use the next configured slot")
 			require.Equal(t, p.orders[0].ID, p.orders[1].ReplacesJobID)
 		})
 	}
@@ -249,11 +249,11 @@ func TestRefillFailureReplacementIntervalRestoresOnlyOneSlot(t *testing.T) {
 	refillDue(t, store)
 	require.NoError(t, s.run(ctx, false))
 	require.Len(t, p.orders, 2)
-	require.Equal(t, "pro20x", p.orders[1].Plan)
+	require.Equal(t, "pro5x", p.orders[1].Plan)
 	v, err := decodeAccountRefillState(store.raw)
 	require.NoError(t, err)
 	require.Zero(t, v.IntervalRemaining)
-	require.Equal(t, 1, v.RotationCursor)
+	require.Zero(t, v.RotationCursor)
 	for i := 0; i < 3; i++ {
 		refillDue(t, store)
 		require.NoError(t, s.run(ctx, false))
@@ -302,7 +302,7 @@ func TestRefillFailureReplacementReservationMustPersistAtomically(t *testing.T) 
 	store.failSave = false
 	require.NoError(t, s.run(ctx, false))
 	require.Len(t, p.orders, 2)
-	require.Equal(t, "pro20x", p.orders[1].Plan)
+	require.Equal(t, "pro5x", p.orders[1].Plan)
 }
 
 func TestRefillFailureReplacementStillRequiresCapacityObservation(t *testing.T) {
@@ -319,12 +319,12 @@ func TestRefillFailureReplacementStillRequiresCapacityObservation(t *testing.T) 
 	v, err := s.View(ctx)
 	require.NoError(t, err)
 	require.True(t, v.Jobs[0].ReplacementPending)
-	require.Equal(t, "pro20x", v.NextPlan)
+	require.Equal(t, "pro5x", v.NextPlan)
 	feedRefillCapacity(s, v.Config, v.Revision, time.Now(), v.Config.ConcurrencySustainSeconds)
 	refillDue(t, store)
 	require.NoError(t, s.run(ctx, false))
 	require.Len(t, p.orders, 2)
-	require.Equal(t, "pro20x", p.orders[1].Plan)
+	require.Equal(t, "pro5x", p.orders[1].Plan)
 }
 
 func TestRefillFailureReplacementHonorsCrossGroupPendingDelivery(t *testing.T) {

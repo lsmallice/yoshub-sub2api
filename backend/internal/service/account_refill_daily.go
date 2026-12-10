@@ -58,7 +58,7 @@ func validateRefillDailySchedules(c AccountRefillConfig) error {
 }
 
 func validateRefillDailyScheduleForProvider(c *AccountRefillDailySchedule, provider string) error {
-	if c != nil && c.Plan != "" && !validRefillPlanForProvider(provider, c.Plan) {
+	if c != nil && c.Plan != "" && !validRefillProviderPlan(provider, c.Plan) {
 		return errors.New("定时补号套餐与号商不匹配")
 	}
 	return validateRefillDailySchedule(c)
@@ -72,7 +72,7 @@ func validateRefillDailySchedule(c *AccountRefillDailySchedule) error {
 		return errors.New("定时补号执行日期须为每天或中国法定工作日")
 	}
 	clock, err := time.Parse("15:04", c.Time)
-	if err != nil || clock.Format("15:04") != c.Time || c.Quantity < 1 || c.Quantity > 100 || (c.Plan != "" && !validRefillPlanID(c.Plan)) {
+	if err != nil || clock.Format("15:04") != c.Time || c.Quantity < 1 || c.Quantity > 100 || (c.Plan != "" && !validRefillPlanSetting(c.Plan)) {
 		return errors.New("每日定时补号须设置 HH:mm 时间和 1–100 个账号")
 	}
 	return nil
@@ -259,7 +259,8 @@ func (s *AccountRefillService) runRefillDailyScheduleEntry(ctx context.Context, 
 		return blocked(err.Error())
 	}
 	routes := make([]refillRoute, schedule.Quantity)
-	var walletSlots, muzeSlots, supplier558669Slots []int
+	var walletSlots, muzeSlots, supplier558669Slots, fenduduSlots []int
+	var fenduduPlans []string
 	var muzePlans []string
 	for i := range routes {
 		route := refillRoute{c.automaticProvider(), schedule.Plan}
@@ -273,6 +274,9 @@ func (s *AccountRefillService) runRefillDailyScheduleEntry(ctx context.Context, 
 		if route.provider == refillProviderMuze {
 			muzeSlots = append(muzeSlots, i)
 			muzePlans = append(muzePlans, route.plan)
+		} else if route.provider == refillProviderFendudu {
+			fenduduSlots = append(fenduduSlots, i)
+			fenduduPlans = append(fenduduPlans, route.plan)
 		} else if route.provider == refillProvider558669 {
 			supplier558669Slots = append(supplier558669Slots, i)
 		} else {
@@ -290,6 +294,9 @@ func (s *AccountRefillService) runRefillDailyScheduleEntry(ctx context.Context, 
 		for _, i := range supplier558669Slots {
 			quote, err := quote558669FromCatalog(state, routes[i].plan)
 			if err != nil {
+				if emergencyErr := s.checkRefillStock(ctx, state, err); emergencyErr != nil {
+					return false, emergencyErr
+				}
 				return blocked(err.Error())
 			}
 			quotes[i] = *quote
@@ -303,9 +310,21 @@ func (s *AccountRefillService) runRefillDailyScheduleEntry(ctx context.Context, 
 			return blocked("558669 可用积分不足以创建整批任务")
 		}
 	}
+	if len(fenduduSlots) > 0 {
+		batch, err := s.fenduduPurchaseQuote(ctx, state, fenduduPlans, persist)
+		if err != nil {
+			return blocked(err.Error())
+		}
+		for j, i := range fenduduSlots {
+			quotes[i] = batch[j]
+		}
+	}
 	if len(muzeSlots) > 0 {
 		batch, id, err := s.muzePurchaseQuote(ctx, state, muzePlans, false, persist)
 		if err != nil {
+			if emergencyErr := s.checkRefillStock(ctx, state, err); emergencyErr != nil {
+				return false, emergencyErr
+			}
 			return blocked(err.Error())
 		}
 		connectionID = id
@@ -340,6 +359,9 @@ func (s *AccountRefillService) runRefillDailyScheduleEntry(ctx context.Context, 
 			plan := routes[i].plan
 			index := slices.IndexFunc(catalog.Items, func(q RefillQuote) bool { return q.Service == "refill" && q.Plan == plan && q.Enabled })
 			if index < 0 {
+				if err := s.enterRefillEmergency(ctx, state); err != nil {
+					return false, err
+				}
 				return blocked("所选补号套餐暂不可用")
 			}
 			quote := catalog.Items[index]
@@ -365,6 +387,9 @@ func (s *AccountRefillService) runRefillDailyScheduleEntry(ctx context.Context, 
 		len(supplier558669Slots) > 0 && state.Supplier558669.Usage[day].Points+total558669 > c.limits558669().DailyMaxPoints+1e-8 {
 		return blocked("本日数量或积分预算不足以创建整批任务")
 	}
+	if err := s.enterRefillEmergency(ctx, state); err != nil {
+		return false, err
+	}
 	batchID := uuid.NewString()
 	jobs := make([]AccountRefillJob, 0, len(quotes))
 	grace := c.ImportExpiryGraceMinutes
@@ -378,9 +403,10 @@ func (s *AccountRefillService) runRefillDailyScheduleEntry(ctx context.Context, 
 			Status: "submitting", Mode: "daily", Reason: "每日定时强制补号", Plan: quote.Plan, Price: quote.Price, PriceVersion: quote.PriceVersion,
 			ConfigRevision: state.Revision, RotationGeneration: state.RotationGeneration,
 			ReasonDetail:       fmt.Sprintf("北京时间 %s 定时补号，共 %d 个；忽略健康储备、待核对、在途上限和普通冷却。", due.Format("2006-01-02 15:04"), len(quotes)),
-			ExpiryGraceMinutes: &grace, GroupID: c.GroupID, Concurrency: c.importConcurrencyForPlan(quote.Plan),
+			ExpiryGraceMinutes: &grace, GroupID: c.GroupID, Concurrency: c.importConcurrencyForQuote(quote),
 			DeliveryGroupIDs: slices.Clone(c.DeliveryGroupIDs), DeliveryConfig: c.Delivery,
 			CreatedAt: now, UpdatedAt: now, NextAttemptAt: now})
+		stampFenduduJob(&jobs[len(jobs)-1], state)
 		if schedule.Plan == "" {
 			advanceRefillRotation(state)
 		}

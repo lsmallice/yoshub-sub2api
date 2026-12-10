@@ -51,7 +51,7 @@ func TestRefillMixedRotationPlacesOrdersAcrossReload(t *testing.T) {
 	require.Equal(t, 1, muze.orders)
 }
 
-func TestRefillMixedRotationFailureUsesOppositeOfFailedStep(t *testing.T) {
+func TestRefillMixedRotationFailureContinuesNextStepInsteadOfBackup(t *testing.T) {
 	ctx := context.Background()
 	s, store, muze, wallet, _ := reverseRefillHarness(t)
 	store.mutate(t, func(v *accountRefillState) {
@@ -67,8 +67,9 @@ func TestRefillMixedRotationFailureUsesOppositeOfFailedStep(t *testing.T) {
 	v, err := decodeAccountRefillState(store.raw)
 	require.NoError(t, err)
 	require.Len(t, wallet.orders, 1)
-	require.Equal(t, v.Jobs[1].ID, v.Jobs[0].FallbackForJobID)
-	require.Equal(t, 0, v.RotationCursor)
+	require.Empty(t, v.Jobs[0].FallbackForJobID)
+	require.Equal(t, v.Jobs[1].ID, v.Jobs[0].ReplacesJobID)
+	require.Equal(t, 1, v.RotationCursor)
 }
 
 func TestRefillMixedDailyBatchReservesAtomically(t *testing.T) {

@@ -74,6 +74,9 @@ type Options struct {
 	WireMessage   []byte
 	ReadTimeout   time.Duration
 	MaxFrameBytes int64
+	// The announced limit belongs to the actual socket, including reused leases.
+	// It is checked against the final wire message before OnDispatch.
+	RequestLimitFromHeaders func(http.Header) int64
 	// Hosted search must be declared by the first create on subscription sockets.
 	RequireWebSearch bool
 }
@@ -122,6 +125,7 @@ type connection struct {
 	created, used  time.Time
 	active         *lease
 	lastResponseID string
+	requestLimit   int64
 	closeOnce      sync.Once
 }
 type lease struct {
@@ -625,6 +629,9 @@ func (p *Pool) TryWithOptions(req *http.Request, proxyURL, scope string, opts Op
 		responseHeaders = handshakeResponseHeaders(resp)
 		ws.SetReadLimit(frameLimit)
 		c = &connection{pool: p, ws: ws, key: key, capabilityKey: capabilityKey, accountKey: accountKey, reusable: reusable, webSearch: opts.RequireWebSearch, created: time.Now(), used: time.Now(), active: l}
+		if opts.RequestLimitFromHeaders != nil {
+			c.requestLimit = opts.RequestLimitFromHeaders(resp.Header)
+		}
 		p.mu.Lock()
 		p.finishDialLocked(permit, "success", time.Now())
 		p.finishOpeningLocked(key, accountKey)
@@ -644,6 +651,13 @@ func (p *Pool) TryWithOptions(req *http.Request, proxyURL, scope string, opts Op
 	if err := req.Context().Err(); err != nil {
 		p.release(c, l, false, "")
 		return nil, true, err
+	}
+	if c.requestLimit > 0 && int64(len(message)) >= c.requestLimit {
+		p.count("upstream_request_too_large")
+		// No generation has been written. Retain the healthy socket for smaller
+		// requests and return the complete current request to the HTTP adapter.
+		p.release(c, l, true, "")
+		return nil, false, nil
 	}
 	deadline := time.Now().Add(p.config.handshake)
 	if requested, exists := req.Context().Deadline(); exists && requested.Before(deadline) {

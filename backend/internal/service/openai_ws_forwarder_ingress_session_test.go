@@ -3881,11 +3881,11 @@ func TestOpenAIGatewayService_ProxyResponsesWebSocketFromClient_PreviousResponse
 		return message
 	}
 
-	writeMessage(`{"type":"response.create","model":"gpt-5.1","stream":false,"previous_response_id":"resp_seed_anchor"}`)
+	writeMessage(`{"type":"response.create","model":"gpt-5.1","stream":false,"input":[{"type":"input_text","text":"seed"}]}`)
 	firstTurn := readMessage()
 	require.Equal(t, "resp_turn_prev_recover_1", gjson.GetBytes(firstTurn, "response.id").String())
 
-	writeMessage(`{"type":"response.create","model":"gpt-5.1","stream":false,"previous_response_id":"resp_turn_prev_recover_1"}`)
+	writeMessage(`{"type":"response.create","model":"gpt-5.1","stream":false,"previous_response_id":"resp_turn_prev_recover_1","input":[{"type":"input_text","text":"follow-up"}]}`)
 	secondTurn := readMessage()
 	require.Equal(t, "error", gjson.GetBytes(secondTurn, "type").String())
 	require.Equal(t, "previous_response_not_found", gjson.GetBytes(secondTurn, "error.code").String())
@@ -3895,7 +3895,10 @@ func TestOpenAIGatewayService_ProxyResponsesWebSocketFromClient_PreviousResponse
 		require.ErrorAs(t, serverErr, &failure)
 		require.Equal(t, NextAccountStop, failure.NextAccountAction)
 		require.False(t, failure.RetryableOnSameAccount)
-		require.JSONEq(t, string(secondTurn), string(failure.ResponseBody))
+		for _, field := range []string{"type", "error.type", "error.code", "error.message"} {
+			require.Equal(t, gjson.GetBytes(failure.ResponseBody, field).String(), gjson.GetBytes(secondTurn, field).String())
+		}
+		require.Equal(t, int64(400), gjson.GetBytes(secondTurn, "error.status_code").Int())
 	case <-time.After(5 * time.Second):
 		t.Fatal("upstream error did not terminate turn")
 	}
@@ -4046,7 +4049,10 @@ func TestOpenAIGatewayService_ProxyResponsesWebSocketFromClient_StoreDisabledPre
 		require.ErrorAs(t, serverErr, &failure)
 		require.Equal(t, NextAccountStop, failure.NextAccountAction)
 		require.False(t, failure.RetryableOnSameAccount)
-		require.JSONEq(t, string(secondTurn), string(failure.ResponseBody))
+		for _, field := range []string{"type", "error.type", "error.code", "error.message"} {
+			require.Equal(t, gjson.GetBytes(failure.ResponseBody, field).String(), gjson.GetBytes(secondTurn, field).String())
+		}
+		require.Equal(t, int64(400), gjson.GetBytes(secondTurn, "error.status_code").Int())
 	case <-time.After(5 * time.Second):
 		t.Fatal("upstream error did not terminate turn")
 	}
@@ -4703,7 +4709,10 @@ func TestOpenAIGatewayService_ProxyResponsesWebSocketFromClient_InvalidEncrypted
 		var failure *UpstreamFailoverError
 		require.ErrorAs(t, serverErr, &failure)
 		require.Equal(t, NextAccountStop, failure.NextAccountAction)
-		require.JSONEq(t, string(firstEvent), string(failure.ResponseBody))
+		for _, field := range []string{"type", "error.type", "error.code", "error.message"} {
+			require.Equal(t, gjson.GetBytes(failure.ResponseBody, field).String(), gjson.GetBytes(firstEvent, field).String())
+		}
+		require.Equal(t, int64(400), gjson.GetBytes(firstEvent, "error.status_code").Int())
 	case <-time.After(5 * time.Second):
 		t.Fatal("encrypted reasoning error did not terminate turn")
 	}

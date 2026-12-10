@@ -1,7 +1,8 @@
-import { mount } from "@vue/test-utils";
+import { DOMWrapper, mount } from "@vue/test-utils";
 import { describe, expect, it, vi } from "vitest";
 
 import ReasoningEffortPolicyFields from "../ReasoningEffortPolicyFields.vue";
+import Select from "@/components/common/Select.vue";
 import { createReasoningEffortMappingRow } from "@/views/admin/groupsReasoningEffort";
 
 vi.mock("vue-i18n", async () => {
@@ -13,6 +14,36 @@ vi.mock("vue-i18n", async () => {
 });
 
 describe("ReasoningEffortPolicyFields", () => {
+  it("lets an administrator type and select a custom request value", async () => {
+    const mapping = createReasoningEffortMappingRow({ from: "none", to: "high" });
+    const wrapper = mount(ReasoningEffortPolicyFields, {
+      props: {
+        idPrefix: "custom-effort", platform: "openai", maxEffort: "",
+        overLimit: "downgrade", mappings: [mapping],
+      },
+      global: { stubs: { Icon: true } },
+      attachTo: document.body,
+    });
+    try {
+      await wrapper.get(`#custom-effort-${mapping.pairs[0].id}-from`).trigger("click");
+      const dropdown = new DOMWrapper(document.body);
+      await dropdown.get(".select-search-input").setValue("hight");
+      await dropdown.get('[role="option"]').trigger("click");
+      const rows = wrapper.emitted("update:mappings")?.[0]?.[0];
+      expect(rows).toEqual([{ ...mapping, pairs: [{ ...mapping.pairs[0], from: "hight" }] }]);
+      await wrapper.setProps({ mappings: rows as typeof mapping[] });
+      expect(wrapper.get(`#custom-effort-${mapping.pairs[0].id}-from`).text()).toContain("hight");
+      await wrapper.get(`#custom-effort-${mapping.pairs[0].id}-to`).trigger("click");
+      const target = wrapper.findAllComponents(Select).find(
+        (select) => select.props("id") === `custom-effort-${mapping.pairs[0].id}-to`,
+      );
+      expect(target?.props("searchable")).toBe(false);
+      expect(target?.props("creatable")).toBe(false);
+    } finally {
+      wrapper.unmount();
+    }
+  });
+
   it("offers none only in the mapping source selector", () => {
     const mapping = createReasoningEffortMappingRow({
       from: "none",

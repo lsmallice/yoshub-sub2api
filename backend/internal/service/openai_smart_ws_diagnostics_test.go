@@ -115,6 +115,10 @@ func TestSmartWSGenerationTimeoutAndCloseDiagnostics(t *testing.T) {
 				require.Empty(t, rec.Body.String())
 			} else {
 				require.Contains(t, rec.Body.String(), smartWSUncertainCode)
+				require.Contains(t, rec.Body.String(), `"message":"upstream error: do request failed"`)
+				require.Contains(t, rec.Body.String(), `"status_code":500`)
+				require.Equal(t, smartWSUncertainDiagnostic, c.GetString(OpsUpstreamErrorMessageKey))
+				require.Equal(t, 500, c.GetInt(OpsUpstreamStatusCodeKey))
 			}
 			encoded, marshalErr := json.Marshal(fields)
 			require.NoError(t, marshalErr)

@@ -1,4 +1,7 @@
 export default {
+  capacityEnabled: 'Enable capacity anomaly detection',
+  capacitySwitchHint: 'Controls only capacity sampling, anomaly pauses and rechecks. Other enabled rules keep running. Already paused accounts require manual recovery.',
+  apiFallbackExemption: 'With risk control and API fallback enabled, the selected account is exempt from all group risk rules, scheduled account tests, automatic error blocking and automatic FAST, both in standby and while serving. It is excluded from risk and FAST account counts. Manual controls and fallback activation/recovery still apply.',
   apiFallbackEnabled: 'Enable API fallback without healthy OAuth accounts; disable on recovery',
   apiFallbackAccount: 'Fallback API account',
   apiFallbackChoose: 'Select an API key account in this group',
@@ -57,7 +60,7 @@ export default {
   notifyHint: 'Reuses robot credentials saved in this group’s Automatic refill rules. The risk channel is independent and does not require automatic purchases. Unsent pause alerts are cancelled on recovery. Notify-only and 401 alerts retain their own switches. Prompts, replies and credentials are excluded.',
   webhook: { ready: '{channel} configured', missing: '{channel} is not configured. Save its connection in this group’s Automatic refill rules first.', unavailable: 'Could not read the {channel} configuration. Refresh later.' },
   notification: { history_only: 'Usage check recorded in history', merged: 'Grouped with the first 401 alert', disabled: 'Notifications disabled or message type not selected', pending: 'Waiting to send', sending: 'Sending, result not yet confirmed', sent: 'Sent successfully', failed: 'Failed or unconfirmed. Check the robot in refill rules. No automatic resend to avoid duplicates.', unknown: 'Result unconfirmed; no automatic resend.', cancelled: 'Cancelled because the account recovered, detection/notifications were disabled or this message type was deselected before sending' },
-  scope: 'Monitors schedulable OpenAI accounts in this group. Capacity = current concurrency / account concurrency limit. Monitoring continues on the server when this panel is closed.',
+  scope: 'Group configurations are saved separately and can run together. Shared accounts share scheduling state and concurrency limits. API fallbacks are excluded. Monitors schedulable OpenAI accounts in this group. Capacity = current concurrency / account concurrency limit. Monitoring continues on the server when this panel is closed.',
   multiTitle: 'Two or more accounts: capacity anomaly',
   multiHint: 'Checks all schedulable accounts in effective priority order. When a later account is busy and an earlier account stays below its threshold for the sustain duration, pause the anomalous account before testing. Restore it only after a complete reply contains the expected text. Mismatches, network errors, rate limits and incomplete replies keep it paused for a later retest. Notify-only mode skips the pause and alerts after a mismatch. Equal-priority peers are not compared; missing samples or interrupted conditions reset the timer.',
   capacityNotifyOnly: 'Capacity notification only: skip the initial pause and notify on a mismatch',

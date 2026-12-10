@@ -2,6 +2,7 @@ package service
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -19,6 +20,9 @@ type riskProbeCall struct {
 	config          AccountRiskConfig
 	credentialOwner *Account
 	result          AccountRiskProbeResult
+	startedAt       time.Time
+	upstreamModel   string
+	endpoint        string
 }
 
 func riskProbeForContext(ctx context.Context) *riskProbeCall {
@@ -35,6 +39,7 @@ func (s *AccountTestService) RunRiskProbe(ctx context.Context, a *Account, c Acc
 		return call.result, errors.New("unsupported risk probe account/model")
 	}
 	ctx = context.WithValue(ctx, riskProbeContextKey{}, call)
+	defer s.recordRiskProbeUsage(ctx, a, call)
 	ctx = WithHTTPUpstreamRedirectsDisabled(ctx)
 	w := httptest.NewRecorder()
 	gc, _ := gin.CreateTestContext(w)
@@ -52,12 +57,18 @@ func (s *AccountTestService) RunRiskProbe(ctx context.Context, a *Account, c Acc
 }
 
 func (s *AccountTestService) finishRiskProbeResponse(ctx context.Context, sourceID int64, call *riskProbeCall, resp *http.Response, chat bool) error {
+	var errorBody []byte
+	var errorReadErr error
+	if resp.StatusCode >= 400 && resp.Body != nil {
+		errorBody, errorReadErr = io.ReadAll(io.LimitReader(resp.Body, (64<<10)+1))
+		resp.StatusCode = openAIConcurrentRequestStatus(resp.StatusCode, errorBody)
+	}
 	call.result.UpstreamStatus = resp.StatusCode
 	if resp.StatusCode == http.StatusUnauthorized && call.credentialOwner != nil {
 		receivedAt := time.Now().UTC()
 		target := s.openaiGatewayService.reporter401().targetAt401(ctx, sourceID, call.credentialOwner.ID)
-		if call.config.Probe401Enabled {
-			call.result.auth401 = readRiskProbe401(call.credentialOwner, call.config.Model, resp.Body)
+		if call.config.Probe401Enabled && errorReadErr == nil {
+			call.result.auth401 = readRiskProbe401(call.credentialOwner, call.config.Model, bytes.NewReader(errorBody))
 		}
 		if call.result.auth401 == nil {
 			call.result.auth401 = &riskProbe401Evidence{ownerID: call.credentialOwner.ID, ownerName: riskNotificationName(call.credentialOwner.Name)}
@@ -75,7 +86,7 @@ func (s *AccountTestService) finishRiskProbeResponse(ctx context.Context, source
 	if result.UpstreamStatus == http.StatusUnauthorized && call.credentialOwner != nil {
 		call.result.auth401 = &riskProbe401Evidence{ownerID: call.credentialOwner.ID, ownerName: riskNotificationName(call.credentialOwner.Name), receivedAt: time.Now().UTC()}
 		call.result.auth401.captureAlertTarget(ctx, s.openaiGatewayService.reporter401(), sourceID)
-	} else {
+	} else if call.result.UpstreamStatus == 0 {
 		call.result.UpstreamStatus = resp.StatusCode
 	}
 	return err
@@ -85,23 +96,30 @@ func parseRiskProbeResponse(body io.Reader, chat, jsonBody bool) (AccountRiskPro
 	var result AccountRiskProbeResult
 	limited := &io.LimitedReader{R: body, N: 4 << 20}
 	var text strings.Builder
+	var chatFinished bool
+	var chatError error
 	consume := func(raw []byte) (bool, error) {
 		var event struct {
-			Type     string          `json:"type"`
-			Delta    string          `json:"delta"`
-			Error    json.RawMessage `json:"error"`
-			Response struct {
-				Status string `json:"status"`
-				Output []struct {
+			Type        string          `json:"type"`
+			ServiceTier string          `json:"service_tier"`
+			Delta       string          `json:"delta"`
+			Error       json.RawMessage `json:"error"`
+			Response    struct {
+				Status      string `json:"status"`
+				ServiceTier string `json:"service_tier"`
+				Output      []struct {
 					Type    string `json:"type"`
 					Content []struct {
 						Type string `json:"type"`
 						Text string `json:"text"`
 					} `json:"content"`
 				} `json:"output"`
-				Usage struct {
-					Input  int `json:"input_tokens"`
-					Output int `json:"output_tokens"`
+				Usage *struct {
+					Input   int `json:"input_tokens"`
+					Output  int `json:"output_tokens"`
+					Details struct {
+						Cached int `json:"cached_tokens"`
+					} `json:"input_tokens_details"`
 				} `json:"usage"`
 			} `json:"response"`
 			Choices []struct {
@@ -113,16 +131,36 @@ func parseRiskProbeResponse(body io.Reader, chat, jsonBody bool) (AccountRiskPro
 				} `json:"message"`
 				Finish *string `json:"finish_reason"`
 			} `json:"choices"`
-			Usage struct {
-				Input  int `json:"prompt_tokens"`
-				Output int `json:"completion_tokens"`
+			Usage *struct {
+				Input   int `json:"prompt_tokens"`
+				Output  int `json:"completion_tokens"`
+				Details struct {
+					Cached int `json:"cached_tokens"`
+				} `json:"prompt_tokens_details"`
 			} `json:"usage"`
 		}
 		if err := json.Unmarshal(raw, &event); err != nil {
 			return false, errors.New("invalid risk probe frame")
 		}
+		// Retain usage on incomplete/failed generations too. Missing usage in a
+		// later frame must not erase already reported tokens.
+		if chat && event.Usage != nil {
+			result.InputTokens, result.OutputTokens = event.Usage.Input, event.Usage.Output
+			result.CacheReadTokens, result.UsageReported = event.Usage.Details.Cached, true
+		} else if !chat && event.Response.Usage != nil {
+			result.InputTokens, result.OutputTokens = event.Response.Usage.Input, event.Response.Usage.Output
+			result.CacheReadTokens, result.UsageReported = event.Response.Usage.Details.Cached, true
+		}
+		if event.ServiceTier != "" {
+			result.ServiceTier = event.ServiceTier
+		}
+		if event.Response.ServiceTier != "" {
+			result.ServiceTier = event.Response.ServiceTier
+		}
 		if (len(event.Error) > 0 && string(event.Error) != "null") || event.Type == "error" || event.Type == "response.failed" || event.Type == "response.incomplete" {
-			if explicitStream401(raw) {
+			if isOpenAIConcurrentRequestLimit(raw) {
+				result.UpstreamStatus = http.StatusServiceUnavailable
+			} else if explicitStream401(raw) {
 				result.UpstreamStatus = http.StatusUnauthorized
 			}
 			return false, errors.New("risk probe terminal error")
@@ -132,17 +170,22 @@ func parseRiskProbeResponse(body io.Reader, chat, jsonBody bool) (AccountRiskPro
 				_, _ = text.WriteString(c.Delta.Content)
 				_, _ = text.WriteString(c.Message.Content)
 				if c.Finish != nil {
+					chatFinished = true
 					if *c.Finish != "stop" {
-						return false, errors.New("risk probe unfinished chat")
+						chatError = errors.New("risk probe unfinished chat")
+					} else {
+						result.Completed = true
 					}
-					result.Completed = true
 				}
 			}
-			result.InputTokens = event.Usage.Input
-			result.OutputTokens = event.Usage.Output
-			if result.Completed {
-				result.Text = text.String()
-				return true, nil
+			if chatFinished {
+				if result.Completed {
+					result.Text = text.String()
+				}
+				// Chat streams commonly report usage AFTER finish_reason.
+				if jsonBody {
+					return true, chatError
+				}
 			}
 			return false, nil
 		}
@@ -163,7 +206,7 @@ func parseRiskProbeResponse(body io.Reader, chat, jsonBody bool) (AccountRiskPro
 					}
 				}
 			}
-			result = AccountRiskProbeResult{Completed: true, Text: terminal.String(), InputTokens: event.Response.Usage.Input, OutputTokens: event.Response.Usage.Output}
+			result.Completed, result.Text = true, terminal.String()
 			if len(event.Response.Output) == 0 {
 				result.Text = text.String()
 			}
@@ -195,6 +238,9 @@ func parseRiskProbeResponse(body io.Reader, chat, jsonBody bool) (AccountRiskPro
 		raw := strings.Join(data, "\n")
 		data = nil
 		if raw == "[DONE]" {
+			if chat && chatFinished {
+				return true, chatError
+			}
 			return false, errors.New("risk probe missing terminal")
 		}
 		return consume([]byte(raw))
@@ -216,6 +262,9 @@ func parseRiskProbeResponse(body io.Reader, chat, jsonBody bool) (AccountRiskPro
 		return result, errors.New("risk probe stream incomplete or too large")
 	}
 	done, err := flush()
+	if err == nil && chat && chatFinished {
+		return result, chatError
+	}
 	if err == nil && !done {
 		err = errors.New("risk probe stream ended without terminal")
 	}

@@ -85,7 +85,7 @@ func TestOpenAIGatewayServiceRecordUsage_GPT61SolSubscriptionLongContext(t *test
 								APIKey: apiKey, User: &User{ID: 2}, Account: account,
 							})
 							require.NoError(t, err)
-							wantLong := accountType == AccountTypeAPIKey && (accountEnabled || groupMode == "分组开启")
+							wantLong := groupMode == "分组开启" || (groupMode == "无分组" && accountEnabled)
 							inputFactor, outputFactor, tierFactor := 1.0, 1.0, 1.0
 							if wantLong {
 								inputFactor, outputFactor = 2, 1.5
@@ -130,10 +130,10 @@ func TestOpenAIGatewayServiceRecordUsage_GPT61SolUsesCredentialAndUpstreamModel(
 		wantTotal  float64
 		wantLong   bool
 	}{
-		{name: "客户别名映射到目标", model: "custom", upstream: "gpt-6.1-sol", parentType: AccountTypeOAuth, wantTotal: 0.62},
+		{name: "客户别名映射到目标", model: "custom", upstream: "gpt-6.1-sol", parentType: AccountTypeOAuth, wantTotal: 1.23, wantLong: true},
 		{name: "请求目标映射到旧模型", model: "gpt-6.1-sol", upstream: "gpt-6-sol", parentType: AccountTypeOAuth, wantTotal: 1.23, wantLong: true},
 		{name: "其他订阅模型", model: "gpt-6-sol", parentType: AccountTypeOAuth, wantTotal: 1.23, wantLong: true},
-		{name: "订阅母账号", model: "gpt-6.1-sol", parentType: AccountTypeOAuth, wantTotal: 0.62},
+		{name: "订阅母账号", model: "gpt-6.1-sol", parentType: AccountTypeOAuth, wantTotal: 1.23, wantLong: true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			usageRepo := &openAIRecordUsageLogRepoStub{inserted: true}
@@ -196,7 +196,7 @@ func TestOpenAIGatewayServiceRecordUsage_GPT61SolLongContextBoundary(t *testing.
 						Extra: map[string]any{openAILongContextBillingEnabledKey: true}},
 				})
 				require.NoError(t, err)
-				wantLong := accountType == AccountTypeAPIKey && totalInput > 272000
+				wantLong := totalInput > 272000
 				wantInput, wantOutput := float64(totalInput)*2e-6, 0.01
 				if wantLong {
 					wantInput *= 2
@@ -210,23 +210,22 @@ func TestOpenAIGatewayServiceRecordUsage_GPT61SolLongContextBoundary(t *testing.
 	}
 }
 
-func TestOpenAIGatewayServiceRecordUsage_GPT61SolExemptionSurvivesRepricing(t *testing.T) {
+func TestOpenAIGatewayServiceRecordUsage_GPT61SolCustomerLongContextAndUpstreamExemptionSurviveRepricing(t *testing.T) {
 	const solStandardCost = 220000*2e-6 + 80000*0.1e-6 + 2000*10e-6
-	const oldSolStandardCost = 220000*2e-6 + 80000*0.2e-6 + 2000*10e-6
+	const customerLongCost = 220000*4e-6 + 80000*0.2e-6 + 2000*15e-6
 	for _, tt := range []struct {
 		name, tier, requestedModel string
 		wantTotal, wantStandard    float64
 		upstreamTierMultiplier     float64
 	}{
 		{name: "priority", tier: "priority", requestedModel: "gpt-6-sol",
-			wantTotal: solStandardCost * 2, wantStandard: solStandardCost, upstreamTierMultiplier: 2},
-		// Both models support Ultra Fast at 6x, so the cheaper response model is adopted.
+			wantTotal: customerLongCost, wantStandard: customerLongCost, upstreamTierMultiplier: 2},
+		// Free acceleration compares response-model prices at the customer tier.
 		{name: "ultrafast", tier: "ultrafast", requestedModel: "gpt-6-astra",
-			wantTotal: solStandardCost * 6, wantStandard: solStandardCost, upstreamTierMultiplier: 6},
-		// Keep the legacy mapping case: response-model billing may never raise the customer price.
-		// gpt-6-sol still has the generic 2x fallback; the upstream 6.1 Sol costs 6x.
-		{name: "ultrafast_response_price_increase_rejected", tier: "ultrafast", requestedModel: "gpt-6-sol",
-			wantTotal: oldSolStandardCost * 2, wantStandard: oldSolStandardCost, upstreamTierMultiplier: 6},
+			wantTotal: customerLongCost, wantStandard: customerLongCost, upstreamTierMultiplier: 6},
+		// Different upstream Fast factors must not affect Standard response-model repricing.
+		{name: "ultrafast_customer_standard_response_adopted", tier: "ultrafast", requestedModel: "gpt-6-sol",
+			wantTotal: customerLongCost, wantStandard: customerLongCost, upstreamTierMultiplier: 6},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			usageRepo := &openAIRecordUsageLogRepoStub{inserted: true}
@@ -250,12 +249,12 @@ func TestOpenAIGatewayServiceRecordUsage_GPT61SolExemptionSurvivesRepricing(t *t
 				ChannelUsageFields: ChannelUsageFields{BillingModelSource: BillingModelSourceResponse},
 			})
 			require.NoError(t, err)
-			// 响应模型准入和免费加速两次重算均须保留订阅长上下文豁免。
+			// 客户长上下文售价与上游订阅豁免分别核算。
 			require.InDelta(t, tt.wantTotal, usageRepo.lastLog.TotalCost, 1e-12)
 			require.InDelta(t, tt.wantStandard*1.1, usageRepo.lastLog.ActualCost, 1e-12)
 			require.Equal(t, 1, userRepo.deductCalls)
 			require.InDelta(t, tt.wantStandard*1.1, userRepo.lastAmount, 1e-12)
-			require.False(t, usageRepo.lastLog.LongContextBillingApplied)
+			require.True(t, usageRepo.lastLog.LongContextBillingApplied)
 			require.NotNil(t, usageRepo.lastLog.AccountStatsCost)
 			require.InDelta(t, solStandardCost*tt.upstreamTierMultiplier, *usageRepo.lastLog.AccountStatsCost, 1e-12)
 		})
@@ -277,7 +276,7 @@ func TestOpenAIGatewayServiceRecordUsage_GPT61TerraLongContextBoundary(t *testin
 							Extra: map[string]any{openAILongContextBillingEnabledKey: true}},
 					})
 					require.NoError(t, err)
-					wantLong := accountType == AccountTypeAPIKey && totalInput > 272000
+					wantLong := totalInput > 272000
 					wantInput, wantOutput := float64(totalInput)*1e-6, 1000*5e-6
 					if wantLong {
 						wantInput *= 2

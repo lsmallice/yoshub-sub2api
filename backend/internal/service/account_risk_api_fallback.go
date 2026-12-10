@@ -205,7 +205,7 @@ func activateRiskAPIFallback(state *AccountRiskState, scheduling AccountRiskSche
 	switch {
 	case owned && lease.Paused:
 		return "paused", nil
-	case !candidate.isSchedulableAt(now) || EvaluateAccountSchedulingThreshold(&candidate, nil, now).ShouldPause || AccountHasRiskCapacityPause(a):
+	case !candidate.isSchedulableAt(now) || AccountHasRiskCapacityPause(a):
 		return "unavailable", nil
 	case !owned && a.Schedulable:
 		return "manual", nil
@@ -242,6 +242,9 @@ func (s *AccountRiskService) fallbackBeforeRiskStop(ctx context.Context, state *
 	excluded := map[int64]bool{}
 	fallbacks := map[int64]*Account{}
 	before := func(a *Account, change func() (bool, error)) (bool, error) {
+		if IsAccountRiskAPIFallback(state, a) {
+			return false, nil
+		}
 		if a == nil || !a.IsOpenAIOAuth() || a.IsShadow() {
 			return change()
 		}
@@ -299,6 +302,12 @@ func (s *AccountRiskService) fallbackBeforeRiskStop(ctx context.Context, state *
 		return applied, err
 	}
 	wrapped := tx
+	wrapped.ReduceConcurrency = func(groupID int64, a *Account, limit int) (bool, error) {
+		if IsAccountRiskAPIFallback(state, a) {
+			return false, nil
+		}
+		return tx.ReduceConcurrency(groupID, a, limit)
+	}
 	wrapped.Stop = func(groupID int64, a *Account) (bool, error) {
 		return before(a, func() (bool, error) { return tx.Stop(groupID, a) })
 	}

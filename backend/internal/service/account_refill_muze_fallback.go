@@ -12,6 +12,7 @@ import (
 
 type AccountRefillMuzeFallbackConfig struct {
 	Provider         string `json:"provider,omitempty"`
+	Plan             string `json:"plan,omitempty"`
 	Enabled          bool   `json:"enabled"`
 	FailureThreshold int    `json:"failure_threshold"`
 	TimeoutMinutes   int    `json:"timeout_minutes"`
@@ -20,7 +21,7 @@ type AccountRefillMuzeFallbackConfig struct {
 func (c *AccountRefillMuzeFallbackConfig) enabled() bool { return c != nil && c.Enabled }
 
 func (c *AccountRefillMuzeFallbackConfig) validate() error {
-	if c != nil && !slices.Contains([]string{"", "1208", refillProviderMuze, refillProvider558669}, c.Provider) {
+	if c != nil && !slices.Contains([]string{"", "1208", refillProviderMuze, refillProvider558669, refillProviderFendudu}, c.Provider) {
 		return errors.New("备用号商无效")
 	}
 	if c != nil && (c.FailureThreshold < 1 || c.FailureThreshold > 100 || c.TimeoutMinutes < 1 || c.TimeoutMinutes > 1440) {
@@ -46,6 +47,7 @@ type AccountRefillMuzeFallbackStatus struct {
 func refillMuzeFallbackStatus(state *accountRefillState) AccountRefillMuzeFallbackStatus {
 	failures := refillMuzeFailures(state)
 	count := max(max(len(refillFailuresFor(failures, "")), len(refillFailuresFor(failures, refillProviderMuze))), len(refillFailuresFor(failures, refillProvider558669)))
+	count = max(count, len(refillFailuresFor(failures, refillProviderFendudu)))
 	if shortage := state.MuzeFallback.Shortage; shortage != nil && shortage.BackupJobID == "" {
 		count = max(count, shortage.Checks)
 	}
@@ -56,13 +58,16 @@ func refillMuzeFallbackStatus(state *accountRefillState) AccountRefillMuzeFallba
 // rule. Unknown HTTP outcomes are not confirmed failures; their durable order
 // creation time is handled by the independent timeout condition instead.
 func refillPrimaryAutomaticJob(state *accountRefillState, j AccountRefillJob) bool {
-	return (j.Provider == "" || j.Provider == refillProviderMuze || j.Provider == refillProvider558669) && !j.isBackup() && j.ManualRequestID == "" && j.DailyBatchID == "" && j.Reason != "手动补号" &&
+	return (j.Provider == "" || j.Provider == refillProviderMuze || j.Provider == refillProvider558669 || j.activeFendudu()) && !j.isBackup() && j.ManualRequestID == "" && j.DailyBatchID == "" && j.Reason != "手动补号" &&
 		j.GroupID == state.Config.GroupID && j.Mode == state.Config.Mode && j.RotationGeneration == state.RotationGeneration
 }
 
 func confirmedRefillFailure(j AccountRefillJob) bool {
 	if j.Status != "failed" {
 		return false
+	}
+	if j.Provider == refillProviderFendudu {
+		return j.activeFendudu() && (j.SupplierStatus == "rejected" || j.SupplierStatus == "order_stopped")
 	}
 	if j.Provider == refillProviderMuze {
 		return j.SupplierStatus == "rejected" || j.SupplierID != "" && (j.SupplierStatus == "failed" || j.SupplierStatus == "returned" || j.SupplierRefundPhase == "returned")
@@ -105,6 +110,11 @@ func refillFailuresFor(failures []AccountRefillJob, provider string) []AccountRe
 }
 
 func refillMuzeStalled(state *accountRefillState, j AccountRefillJob, now time.Time) bool {
+	// Rotation timeouts use the shared timeout deadline and the next slot.
+	// Switching to the opposite supplier here would skip repeated supplier steps.
+	if state.Config.RotationEnabled {
+		return false
+	}
 	return j.Provider != refillProvider558669 && j.SchedulingReleasedAt == nil && state.Config.MuzeFallback != nil && refillPrimaryAutomaticJob(state, j) && j.MuzeFallbackJobID == "" &&
 		j.pending() && !j.awaitingStudioReceipt() && j.AccountID == 0 && !j.CreatedAt.IsZero() &&
 		!now.Before(j.CreatedAt.Add(time.Duration(state.Config.MuzeFallback.TimeoutMinutes)*time.Minute))
@@ -135,7 +145,9 @@ func (s *AccountRefillService) muzeFallbackDemand(ctx context.Context, state *ac
 
 func (s *AccountRefillService) runMuzeFallback(ctx context.Context, state *accountRefillState, now time.Time, persist func() error) (bool, error) {
 	c := state.Config
-	if !c.MuzeFallback.enabled() || !c.Enabled || !c.MonitorEnabled || !c.PushEnabled {
+	// Accepted rotation orders always yield to the next step after failure or
+	// timeout. Only pre-order supply shortages may use the configured backup.
+	if c.RotationEnabled || !c.MuzeFallback.enabled() || !c.Enabled || !c.MonitorEnabled || !c.PushEnabled {
 		return false, nil
 	}
 	if err := c.Validate(); err != nil {
@@ -150,7 +162,7 @@ func (s *AccountRefillService) runMuzeFallback(ctx context.Context, state *accou
 	failures := refillMuzeFailures(state)
 	var source *AccountRefillJob
 	reason := ""
-	for _, primary := range []string{"", refillProviderMuze, refillProvider558669} {
+	for _, primary := range []string{"", refillProviderMuze, refillProvider558669, refillProviderFendudu} {
 		streak := refillFailuresFor(failures, primary)
 		if len(streak) < c.MuzeFallback.FailureThreshold {
 			continue
@@ -200,8 +212,11 @@ func (s *AccountRefillService) runMuzeFallback(ctx context.Context, state *accou
 	if state.Usage[now.In(refillTimezone).Format("2006-01-02")].Count >= c.DailyMaxCount {
 		return blocked("备用补号已达到本日数量上限")
 	}
-	quote, connectionID, err := s.routedQuote(ctx, state, provider, "pro20x", persist)
+	quote, connectionID, err := s.routedQuote(ctx, state, provider, c.backupPlan(), persist)
 	if err != nil {
+		if emergencyErr := s.checkRefillStock(ctx, state, err); emergencyErr != nil {
+			return false, emergencyErr
+		}
 		return blocked(err.Error())
 	}
 	// Supplier quota requests can be slow. Recheck the actual gap immediately
@@ -217,12 +232,15 @@ func (s *AccountRefillService) runMuzeFallback(ctx context.Context, state *accou
 	if !state.canReserveRefill(provider, quote.Price, now) {
 		return blocked("备用补号已达到本日数量或积分上限")
 	}
+	if err := s.enterRefillEmergency(ctx, state); err != nil {
+		return false, err
+	}
 	grace := c.ImportExpiryGraceMinutes
 	job := AccountRefillJob{ID: uuid.NewString(), Provider: provider, Price: quote.Price, PriceVersion: quote.PriceVersion, FallbackForJobID: sourceJob.ID,
 		MuzeConnectionID: connectionID, MuzeProductID: quote.muzeProductID, MuzeStudio: quote.muzeStudio, ConfigRevision: state.Revision,
-		Status: "submitting", Plan: "pro20x", Mode: c.Mode, RotationGeneration: state.RotationGeneration,
-		Reason: refillProviderName(provider) + "自动备用补号", ReasonDetail: fmt.Sprintf("%s。%s 原任务 %s 继续核对，%s 补入 1 个 Pro20x。", reason, refillProviderName(sourceJob.Provider), refillSupplierTaskID(sourceJob), refillProviderName(provider)),
-		GroupID: c.GroupID, Concurrency: c.importConcurrencyForPlan("pro20x"), DeliveryGroupIDs: slices.Clone(c.DeliveryGroupIDs),
+		Status: "submitting", Plan: quote.Plan, Mode: c.Mode, RotationGeneration: state.RotationGeneration,
+		Reason: refillProviderName(provider) + "自动备用补号", ReasonDetail: fmt.Sprintf("%s。%s 原任务 %s 继续核对，%s 补入 1 个 %s。", reason, refillProviderName(sourceJob.Provider), refillSupplierTaskID(sourceJob), refillProviderName(provider), c.backupPlan()),
+		GroupID: c.GroupID, Concurrency: c.importConcurrencyForQuote(*quote), DeliveryGroupIDs: slices.Clone(c.DeliveryGroupIDs),
 		DeliveryConfig: c.Delivery, ExpiryGraceMinutes: &grace, CreatedAt: now, UpdatedAt: now, NextAttemptAt: now}
 	for i := range state.Jobs {
 		j := &state.Jobs[i]
@@ -242,12 +260,13 @@ func (s *AccountRefillService) runMuzeFallback(ctx context.Context, state *accou
 		state.IntervalRemaining = max(0, state.IntervalRemaining-1)
 	}
 	state.addRefillBudget(job)
+	stampFenduduJob(&job, state)
 	state.Jobs = trimAccountRefillJobs(append([]AccountRefillJob{job}, state.Jobs...), now)
 	state.LastSubmitAt = now
 	state.MuzeFallback.Shortage = nil
 	state.MuzeFallback.LastAt = &now
 	state.MuzeFallback.NextAttemptAt = time.Time{}
-	state.MuzeFallback.Message = reason + "，已创建 " + refillProviderName(provider) + " Pro20x 备用订单"
+	state.MuzeFallback.Message = reason + "，已创建 " + refillProviderName(provider) + " " + c.backupPlan() + " 备用订单"
 	state.Message = state.MuzeFallback.Message
 	if err := persist(); err != nil {
 		return true, err

@@ -84,18 +84,36 @@ func (c *Client) Call(ctx context.Context, method, path string, input, output an
 // Address calculates a host without enumerating the prefix. Zero is reserved.
 // Decimal IDs support all 72 host bits of an IPv6 /56, beyond uint64.
 func Address(prefix, sequence string) (netip.Addr, error) {
-	p, err := netip.ParsePrefix(prefix)
+	return AddressInRange(prefix, prefix, sequence)
+}
+
+// AddressInRange keeps existing lease IDs anchored at their original subnet
+// when the routed allocation range is enlarged around it.
+func AddressInRange(anchor, allocationPrefix, sequence string) (netip.Addr, error) {
+	p, err := netip.ParsePrefix(allocationPrefix)
 	if err != nil || !p.Addr().Is6() || p.Addr().Is4In6() || p.Bits() > 120 || p != p.Masked() {
 		return netip.Addr{}, fmt.Errorf("invalid IPv6 allocation prefix")
+	}
+	start, err := netip.ParsePrefix(anchor)
+	if err != nil || start != start.Masked() || start.Bits() < p.Bits() || start.Bits() > 120 || !p.Contains(start.Addr()) {
+		return netip.Addr{}, fmt.Errorf("allocation range must contain the original IPv6 subnet")
 	}
 	n, ok := new(big.Int).SetString(sequence, 10)
 	if !ok || n.Sign() <= 0 || n.BitLen() > 128-p.Bits() {
 		return netip.Addr{}, fmt.Errorf("IPv6 allocation range exhausted or invalid")
 	}
-	b := p.Addr().As16()
+	b := start.Addr().As16()
 	base := new(big.Int).SetBytes(b[:])
-	base.Add(base, n).FillBytes(b[:])
-	return netip.AddrFrom16(b), nil
+	base.Add(base, n)
+	if base.BitLen() > 128 {
+		return netip.Addr{}, fmt.Errorf("IPv6 allocation range exhausted")
+	}
+	base.FillBytes(b[:])
+	addr := netip.AddrFrom16(b)
+	if !p.Contains(addr) {
+		return netip.Addr{}, fmt.Errorf("IPv6 allocation range exhausted")
+	}
+	return addr, nil
 }
 
 func Next(sequence string) (string, error) {

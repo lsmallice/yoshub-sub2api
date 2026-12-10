@@ -159,7 +159,7 @@ func (p *muzePollingProvider) Cycle(ctx context.Context, token, id string) (*muz
 	return p.muzeTestProvider.Cycle(ctx, token, id)
 }
 
-func TestMuzePollingFixedIntervalAndRateLimit(t *testing.T) {
+func TestMuzePollingConfiguredIntervalAndRateLimit(t *testing.T) {
 	for _, scenario := range []string{"pending", "disconnect", "slow timeout", "rate limit"} {
 		t.Run(scenario, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
@@ -167,12 +167,13 @@ func TestMuzePollingFixedIntervalAndRateLimit(t *testing.T) {
 				time.Sleep(time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC).Sub(time.Now()))
 				s, store, base, accounts := muzeHarness(t)
 				ctx := context.Background()
+				store.mutate(t, func(state *accountRefillState) { state.Config.CheckSeconds = 45 })
 				require.NoError(t, s.Manual(ctx, muzeRequest()))
 				require.NoError(t, s.run(ctx, false))
 				provider := &muzePollingProvider{muzeTestProvider: base}
 				s.muze = provider
 				store.mutate(t, func(state *accountRefillState) { state.Jobs[0].Attempts = 100 })
-				want := 20 * time.Second
+				want := 45 * time.Second
 				switch scenario {
 				case "disconnect":
 					provider.err = &refillProviderTemporaryError{"connection interrupted"}
@@ -182,7 +183,7 @@ func TestMuzePollingFixedIntervalAndRateLimit(t *testing.T) {
 					provider.err = &muzeHTTPError{remote: &refillProviderError{code: 429, retryAfter: 90 * time.Second}, message: "rate limited"}
 					want = 90 * time.Second
 				}
-				time.Sleep(20 * time.Second)
+				time.Sleep(45 * time.Second)
 				require.NoError(t, s.run(ctx, false))
 				state, err := decodeAccountRefillState(store.raw)
 				require.NoError(t, err)

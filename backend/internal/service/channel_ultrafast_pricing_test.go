@@ -40,12 +40,16 @@ func TestGPT62ChannelUltrafastKeepsGroupFreeCustomerCharge(t *testing.T) {
 						factor = *override
 					}
 					const standard = 100*0.001 + 50*0.002
-					require.InDelta(t, standard*factor, repo.lastLog.TotalCost, 1e-10)
-					charged := standard * factor * 0.5
+					customerTotal := standard * factor
 					if free {
-						charged = standard * 0.5
+						customerTotal = standard
+						require.Equal(t, "default", *repo.lastLog.ServiceTier)
+					} else {
+						require.Equal(t, tier, *repo.lastLog.ServiceTier)
 					}
-					require.Equal(t, tier, *repo.lastLog.ServiceTier)
+					charged := customerTotal * 0.5
+					require.InDelta(t, customerTotal, repo.lastLog.TotalCost, 1e-10)
+					require.Equal(t, tier, *repo.lastLog.UpstreamServiceTier)
 					require.InDelta(t, charged, repo.lastLog.ActualCost, 1e-10)
 					require.Equal(t, 1, userRepo.deductCalls)
 					require.InDelta(t, charged, userRepo.lastAmount, 1e-10)

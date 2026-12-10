@@ -59,7 +59,7 @@ func readRiskProbe401(owner *Account, model string, reader io.Reader) *riskProbe
 	}
 	// Request/model-scoped failures and an expired Agent Identity task are not
 	// evidence against the account's reusable credentials.
-	if isOpenAIContentPolicyRejection(body) || isOpenAICyberAccessDenied(http.StatusUnauthorized, body) ||
+	if isOpenAIConcurrentRequestLimit(body) || isOpenAIContentPolicyRejection(body) || isOpenAICyberAccessDenied(http.StatusUnauthorized, body) ||
 		(owner.IsOpenAIAgentIdentity() && isAgentIdentityTaskInvalidHTTPResponse(http.StatusUnauthorized, body)) ||
 		(owner.Type == AccountTypeAPIKey && isOpenAICompatibleModelNotFoundBody(body)) ||
 		tempUnschedRulesApply(owner, http.StatusUnauthorized, body, model) {
@@ -70,7 +70,7 @@ func readRiskProbe401(owner *Account, model string, reader io.Reader) *riskProbe
 
 // Apply the response only to the credential version that actually sent the probe.
 // The account update, event and scheduler outbox commit in one risk transaction.
-func (s *AccountRiskService) applyProbe401(ctx context.Context, r *AccountRiskRule, scheduling AccountRiskScheduling, job *accountRiskJob, evidence *riskProbe401Evidence, now time.Time) (*Account, time.Time, error) {
+func (s *AccountRiskService) applyProbe401(ctx context.Context, r *AccountRiskRule, scheduling AccountRiskScheduling, job *accountRiskJob, evidence *riskProbe401Evidence, now time.Time, states ...*AccountRiskState) (*Account, time.Time, error) {
 	if evidence.failure == "" || !r.Config.Probe401Enabled {
 		r.Observation.LastProbeResult = "自动风控探测收到上游 HTTP 401"
 		if evidence.alertsEnabled(r) {
@@ -86,7 +86,7 @@ func (s *AccountRiskService) applyProbe401(ctx context.Context, r *AccountRiskRu
 		}
 		return nil
 	}
-	source, err := s.probeAccount(ctx, job, now)
+	source, err := s.probeAccount(ctx, job, now, states...)
 	if err != nil {
 		return nil, time.Time{}, alertStale()
 	}

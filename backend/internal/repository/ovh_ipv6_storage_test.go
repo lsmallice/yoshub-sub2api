@@ -36,7 +36,7 @@ func TestOVHIPv6StorageCombinesRealFilesControlAndDatabase(t *testing.T) {
 	}
 	t.Setenv("OVH_IPV6_STATE_STATS_DIR", dir)
 	repo, mock := storageRepoFixture(t)
-	mock.ExpectQuery(regexp.QuoteMeta(ovhIPv6StorageQuery)).WillReturnRows(sqlmock.NewRows([]string{"rows", "reserved", "bound", "retiring", "table_bytes", "index_bytes", "total_bytes"}).AddRow(6, 1, 3, 2, 8192, 32768, 40960))
+	mock.ExpectQuery(regexp.QuoteMeta(ovhIPv6StorageQuery)).WillReturnRows(sqlmock.NewRows([]string{"rows", "reserved", "bound", "retiring", "table_bytes", "index_bytes", "total_bytes", "history_bytes"}).AddRow(6, 1, 3, 2, 8192, 32768, 40960, 8192))
 	var requests atomic.Int64
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		requests.Add(1)
@@ -108,7 +108,7 @@ func TestOVHIPv6StorageControlErrorPreservesOtherSources(t *testing.T) {
 		})
 	}
 	repo, mock := storageRepoFixture(t)
-	mock.ExpectQuery(regexp.QuoteMeta(ovhIPv6StorageQuery)).WillReturnRows(sqlmock.NewRows([]string{"rows", "reserved", "bound", "retiring", "table_bytes", "index_bytes", "total_bytes"}).AddRow(0, 0, 0, 0, 0, 16384, 16384))
+	mock.ExpectQuery(regexp.QuoteMeta(ovhIPv6StorageQuery)).WillReturnRows(sqlmock.NewRows([]string{"rows", "reserved", "bound", "retiring", "table_bytes", "index_bytes", "total_bytes", "history_bytes"}).AddRow(0, 0, 0, 0, 0, 16384, 16384, 8192))
 	out, err := repo.GetOVHIPv6Storage(context.Background())
 	require.NoError(t, err)
 	require.Nil(t, out.Issued)

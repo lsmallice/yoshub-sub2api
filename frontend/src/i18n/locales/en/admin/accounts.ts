@@ -1,5 +1,37 @@
 export default {
     accounts: {
+      schedulingOptimization: {
+        title: 'Scheduling optimization',
+        description: 'Reduce each account’s concurrency in steps as its 7D usage rises. These rules apply across all groups.',
+        enabled: 'Enable 7D concurrency adjustment',
+        enabledHint: 'Changes apply after saving and reach all instances within 5 seconds. Disabling restores the original limits.',
+        rules: 'Threshold rules',
+        addRule: 'Add rule',
+        empty: 'No rules yet. Add a rule to choose a threshold.',
+        threshold: '7D used reaches',
+        reduction: 'Reduce by another',
+        thresholdLabel: 'Rule {index}: 7D used percentage',
+        reductionLabel: 'Rule {index}: additional concurrency reduction',
+        removeLabel: 'Delete rule {index}',
+        cumulativeHint: 'Rules add up in threshold order, each applied once: for example, 100 → 90 → 70. Requests do not repeatedly subtract. Limits recover when usage drops or resets.',
+        minimum: 'Minimum concurrency',
+        minimumHint: 'Reductions stop here. Accounts with lower original limits are never raised.',
+        preview: 'Preview · original limit',
+        previewAt: 'Used ≥ {percent}%',
+        previewDisabled: 'Currently disabled. This previews the limits when enabled.',
+        scope: 'Applies to regular OpenAI OAuth and Claude OAuth / Setup Token accounts with valid 7D usage. Unknown or expired usage, Spark accounts, and unlimited accounts are skipped. Only new requests are limited; active requests finish normally. Existing scheduling pauses and risk controls still apply.',
+        invalidMinimum: 'Minimum concurrency must be an integer from 1 to 1000000.',
+        invalidCount: 'Use at most 100 rules, with at least one when enabled.',
+        invalidThreshold: '7D usage must be greater than 0 and at most 100 percent.',
+        invalidReduction: 'Each reduction must be an integer from 1 to 1000000.',
+        duplicateThreshold: 'Each percentage can appear only once.',
+        loadFailed: 'Could not load scheduling settings. Please retry.',
+        saveFailed: 'Save failed. Your input is preserved; please retry.',
+        capacity: '7D {percent}% · {reduction} below {base}',
+        capacityHint: 'Current concurrency after 7D adjustment, based on the group emergency limit while active.',
+        emergencyCapacity: 'Emergency · Normal {normal}',
+        emergencyCapacityHint: 'Emergency groups and effective limits: {groups}. Without a group filter, the highest bound-group limit is shown; limits are not added. Refill evaluation still uses the configured concurrency of {base}.'
+      },
       astraPriority: { title: '6a priority fill', hint: 'Fill lower-numbered account priorities before using the next tier for 6a requests. Turn off to use normal scheduling. This applies globally within 5 seconds.', loadFailed: 'Failed to load 6a priority settings', saveFailed: 'Save failed; the previous setting is retained' },
       title: 'Account Management',
       description: 'Manage AI platform accounts and credentials',
@@ -109,7 +141,7 @@ export default {
       schedulableEnabled: 'Scheduling enabled',
       schedulableDisabled: 'Scheduling disabled',
       failedToToggleSchedulable: 'Failed to toggle scheduling status',
-      forceFastHint: 'Force this account’s OpenAI requests to Fast (priority) and charge customers at Standard prices. Overrides group tier selection; global Fast filter and block rules still apply. Applies to new requests; reconnect existing WebSocket sessions.',
+      forceFastHint: 'Force this account’s OpenAI requests to Fast (priority) without charging for account-added acceleration. Client-requested or group-forced Fast follows the effective tier; group filtering always charges Standard. Global Fast filter and block rules still apply. Applies to new requests; reconnect existing WebSocket sessions.',
       failedToToggleForceFast: 'Failed to toggle Force Fast',
       priorityQuick: {
         raise: 'Raise priority (value -1)',
@@ -131,6 +163,7 @@ export default {
         minimax: 'MiniMax',
         opencode_go: 'OpenCode',
         typesafe: 'TypeSafe / Jev',
+        ollama_cloud: 'Ollama Cloud',
       },
       cnProviders: {
         accountMode: {
@@ -169,6 +202,7 @@ export default {
             example: 'Example: …/organization/org-0610bE2D…/projects/proj_0798F20…/api_keys → org-0610bE2D… goes into "Organization ID", proj_0798F20… into "Project ID"',
           },
         },
+        schedulingThresholdCreateHint: 'Optional: override the platform auto-pause threshold for this account (upstream usage-window percent). Leave unchecked to follow the system setting.',
         balance: 'Balance --',
         window5h: '5h',
         windowWeekly: '7d',
@@ -306,6 +340,16 @@ export default {
       usageWindowsHint: '"5h / 7d" are the upstream account\'s official rolling usage windows (e.g. OpenAI ChatGPT, Claude). They are imposed by the upstream provider on the account itself — not configured by sub2api, and unrelated to the models you map. Usage resets automatically once each window rolls over, and the limit cannot be lifted from within sub2api.',
       ollamaCloud: {
         title: 'Ollama Cloud usage',
+        accountMode: {
+          title: 'Account mode',
+          legacy: 'Legacy (rolling window)',
+          legacyDesc: 'Metered and monitored via the official 5h / 7d rolling windows',
+          credits: 'Credits (monthly pool)',
+          creditsDesc: 'Metered and monitored via a monthly USD credit pool',
+          monthlyCreditUsd: 'Monthly credit (USD)',
+          monthlyCreditUsdPlaceholder: 'e.g. 60',
+          monthlyCreditUsdInvalid: 'Monthly credit must be a positive number'
+        },
         sessionSecurityHint: 'The browser session is encrypted at rest and sent only to the fixed official settings URL.',
         configured: 'Configured',
         notConfigured: 'Not configured',
@@ -325,6 +369,7 @@ export default {
         sevenDay: '7 day',
         sevenDayShort: '7d',
         balance: 'Balance',
+        monthlyPoolShort: 'Pool',
         models: 'Models',
         status: 'Status',
         updatedAt: 'Updated',
@@ -332,6 +377,11 @@ export default {
         unauthorized: 'Session expired',
         failed: 'Refresh failed',
         windowWithReset: '{percent} used, resets {reset}',
+        eligibleReason: {
+          platform_not_eligible: 'Platform is not in the Ollama Cloud usage allowlist',
+          wrong_account_type: 'Only API key accounts support usage queries',
+          unsupported_base_url: 'base_url is not the official ollama.com host; usage is unavailable'
+        },
         loadFailed: 'Failed to load Ollama Cloud usage settings',
         sessionSaved: 'Ollama browser session saved',
         sessionSaveFailed: 'Failed to save Ollama browser session',
@@ -708,6 +758,11 @@ export default {
         excelModelsHint: "Upstream model names, one per line or comma separated. Empty allows all; otherwise only listed models are eligible.",
         excelOmitTools: "Allow omission of unsupported hosted tools with a capability notice",
         excelIgnoreEncrypted: "Replace unsupported encrypted history with an omission notice (may lose context)",
+        excelCheckSave: "Check whether this authorization was saved",
+        excelSaveUnconfirmed: "The save is unconfirmed. Check again or generate a new authorization link.",
+        excelWebSearch: "Use this BPS account for web search",
+        excelAutoSearch: "Automatically offer web search to the model",
+        excelWebSearchHint: "Searches and follow-up responses consume upstream usage for this account.",
         excelCacheInput: "Expose cache writes as regular input downstream (retain original usage locally)",
         wsMode: 'WS mode',
         wsModeDesc:
@@ -771,6 +826,9 @@ export default {
         codexCLIOnlyAppServer: 'Allow Codex app-server clients',
         codexCLIOnlyAppServerDesc:
           "Effective only when the switch above is on. When enabled, this account also allows third-party clients that embed the Codex engine over the app-server protocol (e.g. Claude Code's codex plugin); they still pass the global engine-fingerprint gate. OR-combined with the global app-server toggle.",
+        codexRequestCompression: 'Compress Codex requests (zstd)',
+        codexRequestCompressionDesc:
+          'Compresses HTTP request bodies sent to the ChatGPT Codex Responses endpoint with zstd, as the official Codex client does when signed in with ChatGPT. Greatly reduces upload traffic for long conversations. WebSocket traffic and /compact are not affected.',
         codexFingerprintMode: 'Codex fingerprint convergence',
         codexFingerprintModeDesc: 'When multiple users share the same OAuth account, converge device/session identifiers to account-level stable values to reduce upstream-visible device and session count. Off by default (client identifiers pass through as-is); opt in explicitly when needed. Some accounts reported quota shrinkage after enabling convergence, so choose based on your own measurements.',
         codexFingerprintOff: 'Off (passthrough, default)',
@@ -1918,6 +1976,8 @@ export default {
       copyLink: 'Copy Link',
       linkCopied: 'Link Copied',
       needsReauth: 'Re-auth Required',
+      accessTokenExpired: 'Access Token Expired',
+      usageAuthenticationFailed: 'Quota Authentication Failed',
       rateLimited: 'Rate Limited',
       usageError: 'Fetch Error'
     },

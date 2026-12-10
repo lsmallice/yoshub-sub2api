@@ -11,22 +11,15 @@
             <template #before>
               <AccountAutoFast :groups="groups" :initial-group="params.group" @changed="handleManualRefresh" />
               <AccountRiskDetection :groups="groups" :initial-group="params.group" />
+              <SchedulingOptimization @changed="refreshSchedulingMetadata" />
               <button class="btn btn-secondary" data-testid="open-account-scheduling" @click="showScheduling = true">{{ t('accountRefill.schedulingTitle') }}</button>
               <AstraPriorityControl />
               <AccountRetryDefaults />
               <button v-admin-write class="btn btn-secondary" data-testid="open-account-refill" @click="refillInitialTab = 'connection'; showAccountRefill = true">{{ t('accountRefill.title') }}</button>
               <button v-admin-write class="btn btn-secondary" data-testid="open-manual-refill" @click="refillInitialTab = 'manual'; showAccountRefill = true">{{ t('accountRefill.manual') }}</button>
               <button v-admin-write class="btn btn-secondary" data-testid="open-muze-refill" @click="refillInitialTab = 'muze'; showAccountRefill = true">{{ t('accountRefill.muze') }}</button>
+              <button v-admin-write class="btn btn-secondary" data-testid="open-fendudu-refill" @click="refillInitialTab = 'fendudu'; showAccountRefill = true">{{ t('accountRefill.fendudu') }}</button>
               <button v-admin-write class="btn btn-secondary" data-testid="open-558669-refill" @click="refillInitialTab = 'supplier558669'; showAccountRefill = true">{{ t('accountRefill.supplier558669') }}</button>
-              <button
-                class="btn btn-secondary"
-                :disabled="!params.group || loading"
-                :title="params.group ? t('admin.accounts.bulkConcurrency.title') : t('admin.accounts.bulkConcurrency.chooseGroup')"
-                data-testid="open-bulk-concurrency"
-                @click="openBulkConcurrency"
-              >
-                {{ t('admin.accounts.bulkConcurrency.title') }}
-              </button>
             </template>
             <template #after>
               <!-- Auto Refresh Dropdown -->
@@ -317,7 +310,7 @@
             </div>
           </template>
           <template #cell-capacity="{ row }">
-            <AccountCapacityCell :account="row" />
+            <AccountCapacityCell :account="row" :capacity="schedulingMetadata[row.id]?.capacity" :optimization="schedulingMetadata[row.id]?.optimization" />
           </template>
           <template #cell-status="{ row }">
             <div class="flex items-center gap-1.5">
@@ -506,13 +499,6 @@
     <SyncFromCrsModal :show="showSync" @close="showSync = false" @synced="reload" />
     <ImportDataModal :show="showImportData" :proxies="proxies" @close="showImportData = false" @imported="handleDataImported" />
     <AccountRefillModal v-if="showAccountRefill" :show="showAccountRefill" :initial-tab="refillInitialTab" :proxies="proxies" @close="showAccountRefill = false" />
-    <BulkConcurrencyModal
-      :show="showBulkConcurrency"
-      :filters="bulkConcurrencyFilters"
-      :group-label="bulkConcurrencyGroupLabel"
-      @close="showBulkConcurrency = false"
-      @updated="handleConcurrencyUpdated"
-    />
     <BulkEditAccountModal v-if="!authStore.isReadOnlyAdmin"
       :show="showBulkEdit"
       :account-ids="selIds"
@@ -561,13 +547,13 @@ import ConfirmDialog from '@/components/common/ConfirmDialog.vue'
 import { CreateAccountModal, EditAccountModal, BulkEditAccountModal, SyncFromCrsModal, TempUnschedStatusModal } from '@/components/account'
 import AccountTableActions from '@/components/admin/account/AccountTableActions.vue'
 import AccountRetryDefaults from '@/components/admin/account/AccountRetryDefaults.vue'
+import SchedulingOptimization from '@/components/admin/account/SchedulingOptimization.vue'
 import AccountRiskDetection from '@/components/admin/account/AccountRiskDetection.vue'
 import AccountAutoFast from '@/components/admin/account/AccountAutoFast.vue'
 import AstraPriorityControl from '@/components/admin/account/AstraPriorityControl.vue'
 import AccountTableFilters from '@/components/admin/account/AccountTableFilters.vue'
 import AccountBulkActionsBar from '@/components/admin/account/AccountBulkActionsBar.vue'
 import AccountRefillModal from '@/components/admin/account/AccountRefillModal.vue'
-import BulkConcurrencyModal from '@/components/admin/account/BulkConcurrencyModal.vue'
 import AccountActionMenu from '@/components/admin/account/AccountActionMenu.vue'
 import ImportDataModal from '@/components/admin/account/ImportDataModal.vue'
 import ReAuthAccountModal from '@/components/admin/account/ReAuthAccountModal.vue'
@@ -660,14 +646,11 @@ const showExportDataDialog = ref(false)
 const includeProxyOnExport = ref(true)
 const showBulkEdit = ref(false)
 const showAccountRefill = ref(false)
-const refillInitialTab = ref<'connection' | 'manual' | 'muze' | 'supplier558669'>('connection')
+const refillInitialTab = ref<'connection' | 'manual' | 'muze' | 'fendudu' | 'supplier558669'>('connection')
 const showScheduling = ref(false)
 const schedulingMetadata = ref<Record<number, AccountSchedulingMetadata>>({})
 const schedulingMetadataFailed = ref(false)
 let metadataGeneration = 0
-const showBulkConcurrency = ref(false)
-const bulkConcurrencyFilters = ref<Partial<ReturnType<typeof buildBulkEditFilterSnapshot>>>({})
-const bulkConcurrencyGroupLabel = ref('')
 const bulkEditTarget = ref<AccountBulkEditTarget | null>(null)
 const showTempUnsched = ref(false)
 const showDeleteDialog = ref(false)
@@ -1325,19 +1308,20 @@ useSwipeSelect(accountTableRef, {
 }, swipeVirtualContext)
 
 const refreshSchedulingMetadata = async () => {
-  if (authStore.isReadOnlyAdmin) return
   const current = ++metadataGeneration
   const ids = accounts.value.map(a => a.id)
   if (!ids.length) { schedulingMetadata.value = {}; return }
   schedulingMetadataFailed.value = false
   try {
-    const data = await accountSchedulingAPI.metadata(ids)
+    const groupID = Math.max(0, Number(params.group) || 0)
+    const data = await accountSchedulingAPI.metadata(ids, undefined, groupID)
     if (current === metadataGeneration) schedulingMetadata.value = Object.fromEntries(data.map(item => [item.account_id, item]))
   } catch {
     if (current === metadataGeneration) { schedulingMetadata.value = {}; schedulingMetadataFailed.value = true }
   }
 }
 watch(accounts, () => { void refreshSchedulingMetadata() })
+watch(() => params.group, () => { void refreshSchedulingMetadata() })
 watch(showEdit, (show) => { if (!show) void refreshSchedulingMetadata() })
 
 const resetAutoRefreshCache = () => {
@@ -1573,7 +1557,6 @@ const isAnyModalOpen = computed(() => {
     showScheduling.value ||
     showBulkEdit.value ||
     showAccountRefill.value ||
-    showBulkConcurrency.value ||
     showTempUnsched.value ||
     showDeleteDialog.value ||
     showReAuth.value ||
@@ -1654,6 +1637,7 @@ const refreshAccountsIncrementally = async () => {
   syncAccountListDerivedParams()
   autoRefreshFetching.value = true
   const fastRevision = forceFastSaveRevision
+  const previousAccounts = accounts.value
   try {
     const result = await adminAPI.accounts.listWithEtag(
       pagination.page,
@@ -1683,7 +1667,12 @@ const refreshAccountsIncrementally = async () => {
     }
     upstreamBillingNow.value = Date.now()
 
-    await refreshTodayStatsBatch()
+    // Emergency limits can change without changing the account-list ETag.
+    // Changed rows already trigger the accounts watcher above.
+    await Promise.all([
+      refreshTodayStatsBatch(),
+      accounts.value === previousAccounts ? refreshSchedulingMetadata() : Promise.resolve()
+    ])
   } catch (error) {
     console.error('Auto refresh failed:', error)
   } finally {
@@ -2336,19 +2325,6 @@ const openBulkEditFiltered = async () => {
 const handleBulkUpdated = () => {
   showBulkEdit.value = false
   bulkEditTarget.value = null
-  clearSelection()
-  reload()
-}
-const openBulkConcurrency = () => {
-  if (!params.group || loading.value) return
-  bulkConcurrencyFilters.value = buildBulkEditFilterSnapshot()
-  bulkConcurrencyGroupLabel.value = params.group === 'ungrouped'
-    ? t('admin.accounts.ungroupedGroup')
-    : groupsByID.value.get(Number(params.group))?.name ?? `#${params.group}`
-  showBulkConcurrency.value = true
-}
-const handleConcurrencyUpdated = () => {
-  showBulkConcurrency.value = false
   clearSelection()
   reload()
 }

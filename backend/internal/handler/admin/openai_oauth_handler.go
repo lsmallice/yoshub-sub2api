@@ -2,6 +2,7 @@ package admin
 
 import (
 	"context"
+	"encoding/hex"
 	"log/slog"
 	"net/http"
 	"strconv"
@@ -175,6 +176,31 @@ func (h *OpenAIOAuthHandler) ExchangeCode(c *gin.Context) {
 	}
 
 	response.Success(c, tokenInfo)
+}
+
+// ExcelBPSAuthorizationResult checks a specific save without returning credentials.
+func (h *OpenAIOAuthHandler) ExcelBPSAuthorizationResult(c *gin.Context) {
+	receipt := c.Param("receipt")
+	if raw, err := hex.DecodeString(receipt); err != nil || len(raw) != 16 || len(receipt) != 32 {
+		response.BadRequest(c, "Invalid authorization receipt")
+		return
+	}
+	var accountID int64
+	if raw, ok := c.GetQuery("account_id"); ok {
+		var err error
+		accountID, err = strconv.ParseInt(raw, 10, 64)
+		if err != nil || accountID <= 0 {
+			response.BadRequest(c, "Invalid account_id")
+			return
+		}
+	}
+	c.Header("Cache-Control", "no-store")
+	saved, err := h.adminService.ExcelBPSAuthorizationSaved(c.Request.Context(), receipt, accountID)
+	if err != nil {
+		response.ErrorFrom(c, err)
+		return
+	}
+	response.Success(c, gin.H{"saved": saved})
 }
 
 // OpenAIRefreshTokenRequest represents the request for refreshing OpenAI token

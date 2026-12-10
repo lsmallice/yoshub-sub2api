@@ -157,7 +157,9 @@ func (s *AccountRefillService) advance558669(ctx context.Context, state *account
 	} else if remote.Status == "failed" {
 		j.Error, j.FinishedAt = "558669 已确认补号失败，释放本地积分预占", &now
 		state.release558669Budget(j)
-		markRefillFailureReplacement(state, j)
+		if err := s.confirmRefillFailure(ctx, state, j); err != nil {
+			return err
+		}
 		if err := s.notifyRefillFailed(ctx, state, j, persist); err != nil {
 			return err
 		}
@@ -201,6 +203,7 @@ func (s *AccountRefillService) import558669(ctx context.Context, token string, s
 	j.Status, j.Error, j.FinishedAt = "imported", "", &now
 	j.NextAttemptAt = now.Add(120 * time.Second)
 	completeRefillExpiryDemand(state, *j)
+	s.finishEmergencyDelivery(ctx, state, j)
 	state.Message = "558669 新账号已导入，继续核对原任务的权益与凭据版本"
 	if err := s.notifyRefillImported(ctx, state, j, persist); err != nil {
 		return err

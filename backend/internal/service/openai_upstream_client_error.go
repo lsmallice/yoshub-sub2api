@@ -20,6 +20,8 @@ const openAIUpstreamClientErrorFallbackMessage = "Upstream rejected the request"
 // OpenAIUpstreamErrorFields keeps the provider's structured code/type while
 // excluding its surrounding response, headers and account data.
 func OpenAIUpstreamErrorFields(status int, body []byte) (errType, code, message string) {
+	status = openAIConcurrentRequestStatus(status, body)
+	body = openAIConcurrentRequestClientBody(body)
 	errType, code = "upstream_error", "upstream_error"
 	if status == http.StatusTooManyRequests {
 		errType, code = "rate_limit_error", "rate_limit_exceeded"
@@ -69,6 +71,19 @@ func isOpenAIDeterministicClientError(statusCode int) bool {
 // upstreamMsg 由调用方传入，调用方已做过 sanitizeUpstreamErrorMessage 与
 // redactAgentIdentitySensitiveBody；这里不重复清洗，也不回落读取原始 body 的
 // message，避免绕开那两道脱敏。
+// writeOpenAIContextLengthExceededError writes the OpenAI Responses shape for a
+// prompt that does not fit the model's context window, so clients can tell it
+// apart from other rejected requests (for example to compact and resend).
+func writeOpenAIContextLengthExceededError(c *gin.Context, statusCode int, message string) {
+	c.JSON(statusCode, gin.H{
+		"error": gin.H{
+			"type":    "invalid_request_error",
+			"code":    "context_length_exceeded",
+			"message": message,
+		},
+	})
+}
+
 func writeOpenAIUpstreamClientError(c *gin.Context, statusCode int, body []byte, upstreamMsg string) {
 	markOpenAIRequestError(c, statusCode, body)
 	errorPayload := gin.H{"type": openAIUpstreamClientErrorFallbackType}

@@ -183,10 +183,10 @@ func TestRefillTimeoutRetriesAtConfiguredDeadlineAndSurvivesRestart(t *testing.T
 				require.NoError(t, s.run(ctx, false))
 				require.Len(t, p.orders, 1)
 				require.Equal(t, "stalled", p.orders[0].TimeoutRetryOf)
-				require.Equal(t, "pro20x", p.orders[0].Plan)
+				require.Equal(t, "pro5x", p.orders[0].Plan)
 				state, err := decodeAccountRefillState(store.raw)
 				require.NoError(t, err)
-				require.Equal(t, 1, state.RotationCursor, "rescue must preserve plan rotation")
+				require.Zero(t, state.RotationCursor, "rescue consumes the next rotation slot")
 				require.False(t, state.Jobs[1].BudgetReleased)
 				require.Equal(t, 120.0, state.Usage[created.In(refillTimezone).Format("2006-01-02")].Points)
 				// Restart, repeated ticks and status updates must not buy another
@@ -201,6 +201,7 @@ func TestRefillTimeoutRetriesAtConfiguredDeadlineAndSurvivesRestart(t *testing.T
 				time.Sleep(time.Nanosecond)
 				require.NoError(t, s.run(ctx, false))
 				require.Len(t, p.orders, 2)
+				require.Equal(t, "pro20x", p.orders[1].Plan)
 				require.Equal(t, p.orders[0].ID, p.orders[1].TimeoutRetryOf)
 				require.NotEqual(t, p.orders[0].ID, p.orders[1].ID)
 			})
@@ -293,6 +294,10 @@ func TestRefillTimeoutConcurrentWorkersReserveOneOrder(t *testing.T) {
 		require.NoError(t, err)
 	}
 	require.Len(t, p.orders, 1)
+	require.Equal(t, "pro5x", p.orders[0].Plan)
+	v, err := decodeAccountRefillState(store.raw)
+	require.NoError(t, err)
+	require.Zero(t, v.RotationCursor, "concurrent workers consume exactly one rotation slot")
 }
 
 func TestRefillTimeoutLateFailureDoesNotQueueAnotherReplacement(t *testing.T) {

@@ -271,7 +271,7 @@ func (s *AccountRefillService) notifyRefillBalance(ctx context.Context, state *a
 // completed imports and delivery delays for both manual and automatic orders. Persist attempts before contacting
 // WeCom, whose API has no idempotency key.
 func (s *AccountRefillService) notifyRefillFailed(ctx context.Context, state *accountRefillState, j *AccountRefillJob, persist func() error) error {
-	muzeRejected := j.Provider == refillProviderMuze && j.SupplierStatus == "rejected"
+	muzeRejected := (j.Provider == refillProviderMuze || j.Provider == refillProviderFendudu) && j.SupplierStatus == "rejected" || j.Provider == refillProviderFendudu && j.SupplierStatus == "order_stopped"
 	if !state.Config.Notifications.RefillStarted || !refillNotificationConfigured(state) ||
 		j.FailedNotificationAt != nil || j.Status != "failed" ||
 		(!muzeRejected && (j.SupplierID == "" || (j.SupplierStatus != "failed" && !(j.Provider == refillProviderMuze && (j.SupplierStatus == "returned" || j.SupplierRefundPhase == "returned"))))) {
@@ -286,12 +286,12 @@ func (s *AccountRefillService) notifyRefillFailed(ctx context.Context, state *ac
 	if j.ManualRequestID != "" || j.Reason == "手动补号" {
 		mode, next = "手动补号", "手动订单不自动重下，请核对后按需手动补号。"
 	} else if j.ReplacementPending {
-		next = fmt.Sprintf("仍有缺口时立即按原套餐 %s 自动重补 1 个，跳过普通下单冷却；不推进轮转、不叠加补号；继续受开关、时段、在途、上限、预算及号商限流约束。", j.Plan)
+		next = "仍有缺口时立即按轮转下一步或当前方案补 1 个，跳过普通下单冷却；新订单正常推进轮转、不叠加补号；继续受开关、时段、在途、上限、预算及号商限流约束。"
 		if !refillImmediateFailureRetryEnabled(state.Config) {
-			next = fmt.Sprintf("立即重补已关闭；仍有缺口时按原套餐 %s 自动重补 1 个，遵守普通检测间隔和下单冷却；不推进轮转、不叠加补号；继续受开关、时段、在途、上限、预算及号商限流约束。", j.Plan)
+			next = "立即重补已关闭；仍有缺口时按轮转下一步或当前方案补 1 个，遵守普通检测间隔和下单冷却；新订单正常推进轮转、不叠加补号；继续受开关、时段、在途、上限、预算及号商限流约束。"
 		}
 		if !state.Config.Enabled || !state.Config.MonitorEnabled || !state.Config.PushEnabled {
-			next = "当前自动购买、监测或推送已暂停；恢复后重新检查缺口再决定是否重补原套餐。"
+			next = "当前自动购买、监测或推送已暂停；恢复后重新检查缺口再决定是否按当前方案补号。"
 		}
 	}
 	content := fmt.Sprintf("Sub2API 补号失败\n方式：%s\n套餐：%s\n结果：号商已确认失败，本地预算预占已释放\n积分：%g\n投递分组 ID：%v\n号商任务：%s\n后续：%s\n北京时间：%s", mode, j.Plan, j.Price, j.DeliveryGroupIDs, refillSupplierTaskID(*j), next, formatNotificationTime(now))
@@ -303,6 +303,13 @@ func (s *AccountRefillService) notifyRefillFailed(ctx context.Context, state *ac
 			outcome = "Muze 已退回次数"
 		}
 		content = fmt.Sprintf("Sub2API %s失败\n结果：%s\n套餐：%s\n号商任务：%s\n后续：%s\n北京时间：%s", refillNotificationMode(j), outcome, j.Plan, refillSupplierTaskID(*j), next, formatNotificationTime(now))
+	}
+	if j.Provider == refillProviderFendudu {
+		outcome := j.Error
+		if j.SupplierStatus == "rejected" {
+			outcome = "粉嘟嘟拒绝本次下单，未创建订单：" + j.SupplierError
+		}
+		content = fmt.Sprintf("Sub2API %s失败\n套餐：%s\n号商任务：%s\n结果：%s\n后续：%s", refillNotificationMode(j), j.Plan, refillSupplierTaskID(*j), outcome, next)
 	}
 	s.sendRefillNotification(ctx, state, content)
 	return persist()
@@ -319,6 +326,9 @@ func refillNotificationMode(j *AccountRefillJob) string {
 	}
 	if j.Provider == refillProviderMuze {
 		mode = "muze" + mode
+	}
+	if j.Provider == refillProviderFendudu {
+		mode = "粉嘟嘟" + mode
 	}
 	if j.Provider == refillProvider558669 {
 		mode = "558669 " + mode
@@ -393,7 +403,7 @@ func (s *AccountRefillService) checkRefillNotificationBalance(ctx context.Contex
 }
 
 func refillNotificationCost(j AccountRefillJob) string {
-	if j.Provider == refillProviderMuze {
+	if j.Provider == refillProviderMuze || j.Provider == refillProviderFendudu {
 		return "预购次数：1"
 	}
 	return fmt.Sprintf("积分：%g", j.Price)

@@ -17,6 +17,7 @@ func (h *AccountHandler) GetAccountSchedulingMetadata(c *gin.Context) {
 	}
 	var req struct {
 		AccountIDs []int64 `json:"account_ids"`
+		GroupID    int64   `json:"group_id"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
 		response.BadRequest(c, "请求无效")
@@ -24,6 +25,10 @@ func (h *AccountHandler) GetAccountSchedulingMetadata(c *gin.Context) {
 	}
 	if err := service.ValidateExtensionIDs(req.AccountIDs); err != nil {
 		response.ErrorFrom(c, err)
+		return
+	}
+	if req.GroupID < 0 {
+		response.BadRequest(c, "分组 ID 无效")
 		return
 	}
 	accounts, err := h.adminService.GetAccountsByIDs(c.Request.Context(), req.AccountIDs)
@@ -34,7 +39,16 @@ func (h *AccountHandler) GetAccountSchedulingMetadata(c *gin.Context) {
 	items := make([]service.AccountSchedulingMetadata, 0, len(accounts))
 	for _, a := range accounts {
 		if a != nil {
-			items = append(items, service.SchedulingMetadata(a))
+			item := service.SchedulingMetadata(a)
+			if adminaccess.IsReadOnly(c.Request.Context()) {
+				// Read-only admins may see effective capacity, not private lease/priority metadata.
+				item = service.AccountSchedulingMetadata{AccountID: a.ID}
+			}
+			item.Capacity = h.concurrencyService.SchedulingCapacity(c.Request.Context(), req.GroupID, a)
+			if item.Capacity != nil {
+				item.Optimization = item.Capacity.Optimization
+			}
+			items = append(items, item)
 		}
 	}
 	c.Header("Cache-Control", "no-store")

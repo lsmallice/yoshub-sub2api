@@ -125,6 +125,7 @@ type autoFastGroups interface {
 }
 
 type AccountAutoFastService struct {
+	riskStore           AccountRiskStore
 	store               AccountAutoFastStore
 	accounts            autoFastAccounts
 	groups              autoFastGroups
@@ -137,8 +138,9 @@ func NewAccountAutoFastService(store AccountAutoFastStore, accounts AccountRepos
 	return &AccountAutoFastService{store: store, accounts: accounts, groups: groups}
 }
 
-func ProvideAccountAutoFastService(store AccountAutoFastStore, accounts AccountRepository, groups GroupRepository) *AccountAutoFastService {
+func ProvideAccountAutoFastService(store AccountAutoFastStore, accounts AccountRepository, groups GroupRepository, riskStore AccountRiskStore) *AccountAutoFastService {
 	s := NewAccountAutoFastService(store, accounts, groups)
+	s.riskStore = riskStore
 	s.Start()
 	return s
 }
@@ -211,6 +213,10 @@ func (s *AccountAutoFastService) Configure(ctx context.Context, groupID, revisio
 		return err
 	}
 	return s.store.Update(ctx, func(state *AccountAutoFastState, apply AccountAutoFastApply) error {
+		policy, err := readAPIFallbackPolicy(ctx, s.riskStore)
+		if err != nil {
+			return err
+		}
 		rule := state.Rules[groupID]
 		if rule == nil {
 			if len(state.Rules) >= 32 {
@@ -230,7 +236,7 @@ func (s *AccountAutoFastService) Configure(ctx context.Context, groupID, revisio
 				return invalidAutoFastConfig("自动Fast单个分组最多支持2000个账号")
 			}
 			for _, a := range pool {
-				if !a.IsOpenAI() {
+				if !a.IsOpenAI() || IsAccountRiskAPIFallback(policy, &a) {
 					continue
 				}
 				for _, id := range a.GroupIDs {
@@ -428,6 +434,10 @@ func (s *AccountAutoFastService) tick(ctx context.Context, now time.Time) error 
 			return nil
 		}
 		sort.Slice(ids, func(i, j int) bool { return ids[i] < ids[j] })
+		policy, err := readAPIFallbackPolicy(ctx, s.riskStore)
+		if err != nil {
+			return err
+		}
 		owners := map[int64][]int64{}
 		pools := map[int64][]Account{}
 		for _, id := range ids {
@@ -448,7 +458,8 @@ func (s *AccountAutoFastService) tick(ctx context.Context, now time.Time) error 
 			if len(pool) > 2000 {
 				return errors.New("自动Fast分组账号数超过2000")
 			}
-			pools[id] = pool
+			pools[id] = slices.DeleteFunc(pool, func(a Account) bool { return IsAccountRiskAPIFallback(policy, &a) })
+			pool = pools[id]
 			for _, a := range pool {
 				if a.IsOpenAI() {
 					owners[a.ID] = append(owners[a.ID], id)

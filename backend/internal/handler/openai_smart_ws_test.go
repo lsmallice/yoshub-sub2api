@@ -23,7 +23,7 @@ import (
 	"github.com/tidwall/gjson"
 )
 
-func TestSmartWSNativeFirstFramePreservesContinuationWithoutStickyBinding(t *testing.T) {
+func TestSmartWSNativeFirstFrameRejectsContinuationWithoutStickyBinding(t *testing.T) {
 	for _, mode := range []string{service.OpenAIWSIngressModeCtxPool, service.OpenAIWSIngressModePassthrough} {
 		t.Run(mode, func(t *testing.T) {
 			got := runOpenAIResponsesWebSocketUsageLogCase(t, openAIResponsesWSUsageLogCase{
@@ -31,9 +31,12 @@ func TestSmartWSNativeFirstFramePreservesContinuationWithoutStickyBinding(t *tes
 				ingressMode:  mode,
 				group: &service.Group{ID: 4201, Platform: service.PlatformOpenAI, Status: service.StatusActive,
 					Hydrated: true, SmartWSMode: "disabled"},
+				firstFrameCloseExpected: true,
+				firstFrameErrorCode:     "previous_response_not_found",
+				closeReason:             "previous_response_not_found",
 			})
-			require.Equal(t, "resp_existing", gjson.GetBytes(got.upstreamFirstPayload, "previous_response_id").String())
-			require.Len(t, got.logs, 1)
+			require.Empty(t, got.upstreamFirstPayload)
+			require.Empty(t, got.logs)
 		})
 	}
 }

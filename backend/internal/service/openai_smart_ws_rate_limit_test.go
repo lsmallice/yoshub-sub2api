@@ -25,6 +25,10 @@ func TestSmartWSRateLimitRecoveryRequiresUnacceptedRequest(t *testing.T) {
 			retry  bool
 			usage  int
 		}{
+			{"concurrent_rejection", []string{concurrentRequestsWrappedFixture}, true, 0},
+			{"accepted_then_concurrent_rejection", []string{forcedWSCreated, concurrentRequestsWrappedFixture}, false, 0},
+			{"concurrent_rejection_with_usage_tail", []string{concurrentRequestsWrappedFixture, `{"type":"response.failed","response":{"id":"resp_used","status":"failed","usage":{"input_tokens":9,"output_tokens":2},"error":{"message":"Too many concurrent requests"}}}`}, false, 9},
+			{"concurrent_rejection_with_output", []string{`{"type":"error","error":{"message":"Too many concurrent requests"},"output":[{"type":"function_call","name":"test"}]}`}, false, 0},
 			{"rejected", []string{smartWSRateLimitFixture}, true, 0},
 			{"slow_down_code_only", []string{`{"type":"error","error":{"code":"slow_down","message":"temporarily overloaded"}}`}, true, 0},
 			{"control_then_rejected", []string{`{"type":"codex.rate_limits","rate_limits":{}}`, smartWSRateLimitFixture}, true, 0},

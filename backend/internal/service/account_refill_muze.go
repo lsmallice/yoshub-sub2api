@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"slices"
 	"strings"
 	"time"
 )
@@ -228,6 +229,23 @@ func (s *AccountRefillService) muzePurchaseQuote(ctx context.Context, state *acc
 				}
 			}
 		}
+		// Compare the same requested batch without a stock constraint. If the
+		// wallet, subscriptions or another supplier gate also prevents it,
+		// the quote alone does not confirm a stock-only shortage.
+		restocked := slices.Clone(products)
+		for i := range restocked {
+			p := &restocked[i]
+			if p.Stock == 0 && p.BlockedReason == "该套餐当前无库存" {
+				p.BlockedReason = ""
+			}
+			p.Stock = len(plans)
+			if !p.Closed && !p.Expired && p.BlockedReason == "" {
+				p.AvailableNow = p.Remaining
+			}
+		}
+		if _, ok := allocateMuzeProducts(restocked, plans, exact, newMuzeHolds()); ok {
+			return nil, "", refillStockUnavailable("Muze 所选套餐库存不足")
+		}
 		return nil, "", supplyUnavailable("Muze 所选套餐库存或次数不足")
 	}
 	held, err := s.muzeReserved(ctx, state)
@@ -273,10 +291,13 @@ func allocateMuzeProducts(products []MuzeProduct, plans []string, exact bool, he
 	quotes := make([]RefillQuote, 0, len(plans))
 	for _, requested := range plans {
 		tier := muzeTier(requested)
+		// Only the two historical automatic plan keys select across versions.
+		// Newly configured catalog products stay pinned to their exact SKU.
+		selectExact := exact || (requested != "pro5x" && requested != "pro20x")
 		var selected *MuzeProduct
 		for i := range products {
 			p := &products[i]
-			if tier == "" || muzeTier(p.Product) != tier || (exact && p.Product != requested) || p.Closed || p.Expired || p.BlockedReason != "" || p.AvailableNow <= 0 {
+			if tier == "" || muzeTier(p.Product) != tier || (selectExact && p.Product != requested) || p.Closed || p.Expired || p.BlockedReason != "" || p.AvailableNow <= 0 {
 				continue
 			}
 			if p.Remaining <= held.tier[tier] || p.Stock <= held.sku[p.Product] {
@@ -306,7 +327,7 @@ func (s *AccountRefillService) muzeReserved(ctx context.Context, state *accountR
 		}
 		for _, j := range other.Jobs {
 			if j.Provider == refillProviderMuze && j.pending() && j.SupplierID == "" {
-				held.add(j.Plan, j.muzeSKU())
+				held.add(muzeTier(j.muzeSKU()), j.muzeSKU())
 			}
 		}
 	}

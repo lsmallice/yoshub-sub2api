@@ -1,11 +1,24 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { accountRefillAPI } from '../accountRefill'
 
-const { get, post } = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn() }))
-vi.mock('@/api/client', () => ({ apiClient: { get, post } }))
+const { get, post, put } = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), put: vi.fn() }))
+vi.mock('@/api/client', () => ({ apiClient: { get, post, put } }))
 
 describe('refill delivery download transport', () => {
-  beforeEach(() => get.mockReset())
+  beforeEach(() => { get.mockReset(); post.mockReset(); put.mockReset() })
+
+  it('scopes Fendudu catalog, configuration and original-order reconciliation to the selected group', async () => {
+    get.mockResolvedValue({ data: { products: [{ product: 'new-category' }] } })
+    expect(await accountRefillAPI.fenduduProducts(7)).toEqual({ products: [{ product: 'new-category' }] })
+    expect(get).toHaveBeenCalledWith('/admin/accounts/refill/fendudu/products', { params: { group_id: 7 }, timeout: 40000 })
+    expect(post).not.toHaveBeenCalled()
+    put.mockResolvedValue({ data: {} })
+    await accountRefillAPI.configureFendudu(7, 'rvak_fixture', 'connection', 3)
+    expect(put).toHaveBeenCalledWith('/admin/accounts/refill/fendudu', { api_token: 'rvak_fixture', connection_id: 'connection', revision: 3 }, { params: { group_id: 7 }, timeout: 70000 })
+    post.mockResolvedValue({ data: {} })
+    await accountRefillAPI.reconcileFendudu('local/order', 7, 'supplier')
+    expect(post).toHaveBeenCalledWith('/admin/accounts/refill/jobs/local%2Forder/fendudu-reconcile', { supplier_id: 'supplier' }, { params: { group_id: 7 }, timeout: 40000 })
+  })
 
   it('confirms a group-scoped scheduling release without dismissing or purchasing', async () => {
     post.mockResolvedValue({ data: { jobs: [] } })

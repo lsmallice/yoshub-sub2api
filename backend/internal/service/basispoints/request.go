@@ -37,6 +37,9 @@ type Bridge struct {
 	completedToolHistory map[string]bool
 	disallowParallel     bool
 	clientStream         bool
+	toolChoice           string
+	selectedTool         *tool
+	searchDiagnostics    bool
 }
 
 func decode(raw []byte, target any) error {
@@ -107,6 +110,19 @@ func prepareWithInheritedCatalog(raw []byte, scope string, replay *ReplayCache, 
 	if text(source["previous_response_id"]) != "" {
 		return nil, nil, fmt.Errorf("basispoints requires expanded history instead of previous_response_id")
 	}
+	// Validate client compatibility values, but do not send service_tier to BPS:
+	// the current endpoint rejects this field, including auto and priority.
+	if value, exists := source["service_tier"]; exists && value != nil {
+		tier, ok := value.(string)
+		if !ok {
+			return nil, nil, fmt.Errorf("basispoints service_tier must be a string")
+		}
+		switch strings.ToLower(strings.TrimSpace(tier)) {
+		case "auto", "default", "priority", "fast":
+		default:
+			return nil, nil, fmt.Errorf("basispoints service_tier must be auto, default or priority")
+		}
+	}
 	requested := text(source["reasoning_effort"])
 	if reasoning, ok := source["reasoning"].(object); ok {
 		requested = text(reasoning["effort"])
@@ -124,10 +140,11 @@ func prepareWithInheritedCatalog(raw []byte, scope string, replay *ReplayCache, 
 	}
 	b := &Bridge{nativeToolImages: nativeToolImages, RequestedEffort: requested, Effort: effort, tools: make(map[string]tool), unsupportedTools: make(map[string]bool), structured: structured, replay: replay, scope: scope}
 	b.clientStream, _ = source["stream"].(bool)
-	choice := source["tool_choice"]
-	if choice != nil && text(choice) != "auto" && text(choice) != "none" {
-		return nil, nil, fmt.Errorf("basispoints supports tool_choice auto or none only")
+	choice, named, err := parseToolChoice(source["tool_choice"])
+	if err != nil {
+		return nil, nil, err
 	}
+	b.toolChoice = choice
 	if parallel, exists := source["parallel_tool_calls"]; exists {
 		enabled, ok := parallel.(bool)
 		if !ok {
@@ -147,11 +164,14 @@ func prepareWithInheritedCatalog(raw []byte, scope string, replay *ReplayCache, 
 		}
 	}
 	var catalog []any
-	if text(choice) != "none" {
+	if choice != "none" {
 		catalog, err = b.collectClientCatalog(source, inherited)
 		if err != nil {
 			return nil, nil, err
 		}
+	}
+	if err := b.resolveToolChoice(named); err != nil {
+		return nil, nil, err
 	}
 	var input []any
 	switch v := source["input"].(type) {
@@ -180,7 +200,7 @@ func prepareWithInheritedCatalog(raw []byte, scope string, replay *ReplayCache, 
 			"There is no live Excel workbook for this request. The proxy intercepts run_officejs as a transport and never executes Office code. " +
 			"To call one client tool, call native run_officejs using the transport matching its catalog type. " +
 			"FUNCTION: code must contain one serialized JSON object {\"name\":\"CATALOG_NAME\",\"arguments\":{...}}. Arguments is an object, not an extra JSON string. " +
-			"FUNCTION_CODE: when a catalog function explicitly specifies this transport, set summary to exactly codex2api.function_code/CATALOG_NAME, put its exact code argument directly in native code, and serialize all other arguments as one JSON object in extended_summary ({} if none). Never put code in extended_summary. This replaces the FUNCTION envelope for that tool, so do not JSON-wrap, fence or re-escape the code text. " +
+			"FUNCTION_CODE: when a catalog function supports this transport and the supplied arguments contain a string code field, set summary to exactly codex2api.function_code/CATALOG_NAME, put its exact code argument directly in native code, and serialize all other arguments as one JSON object in extended_summary ({} if none). Never put code in extended_summary. This replaces the FUNCTION envelope only for those arguments, so do not JSON-wrap, fence or re-escape the code text. If a valid argument branch omits code, use ordinary FUNCTION and preserve its absence; never invent an empty code field. " +
 			"FUNCTION_CMD: when a catalog function explicitly specifies this transport, set summary to exactly codex2api.function_cmd/CATALOG_NAME, put the exact cmd argument directly in native code, and serialize all other arguments as one JSON object in extended_summary ({} if none). Never include cmd in extended_summary or wrap command text in another JSON envelope. " +
 			"CUSTOM: set summary to exactly codex2api.custom/CATALOG_NAME and put the exact raw tool input directly in code. Do not wrap custom input in another JSON object or add Markdown fences. " +
 			"Use a CUSTOM marker only for a tool declared as custom in the current catalog. " +
@@ -204,6 +224,7 @@ func prepareWithInheritedCatalog(raw []byte, scope string, replay *ReplayCache, 
 		b.Warnings = append(b.Warnings, warning)
 		protocol += "\n" + warning + ". These declarations were omitted. Do not claim to have used them. If the task requires one, explain the limitation or use a suitable declared client tool."
 	}
+	protocol += b.toolChoiceInstructions()
 	if structured != nil {
 		protocol += "\n" + structured.instructions()
 	}
@@ -231,7 +252,6 @@ func prepareWithInheritedCatalog(raw []byte, scope string, replay *ReplayCache, 
 	output := object{
 		"model": model, "model_selection": "explicit", "stream": true, "store": false,
 		"input": append(prologue, translated...), "reasoning_effort": effort,
-		"context_management": []any{object{"type": "compaction", "compact_threshold": 920000}},
 		"metadata": object{
 			"task_id": fingerprint([]any{scope, conversation}),
 			"turn_id": fingerprint([]any{scope, input[:turnEnd]}), "agent_iteration": fmt.Sprint(iteration),

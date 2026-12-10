@@ -1216,6 +1216,10 @@ const handleImportSSO = () => {
 // Expose methods and state
 defineExpose({
   authCode: authCodeInput,
+  clearCallback: () => {
+    authCodeInput.value = ''
+    oauthState.value = ''
+  },
   oauthState,
   projectId,
   sessionKey: sessionKeyInput,

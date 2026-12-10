@@ -280,6 +280,9 @@ func (b *smartWSFallbackBody) observePayload(payload []byte) {
 			return
 		}
 	}
+	if openAIReasoningRecoveryFrameHasWork(payload, typ) || isOpenAIContentPolicyRejection(payload) {
+		b.dispatch.reasoningReplayUnsafe.Store(true)
+	}
 	id := smartWSResponseID(payload)
 	if len(b.failure) > 0 {
 		b.tailFrames++

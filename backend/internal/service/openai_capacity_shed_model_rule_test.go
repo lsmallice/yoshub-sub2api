@@ -75,6 +75,14 @@ func TestOpenAICapacityShedModelRule_StreamReaders(t *testing.T) {
 
 					var failover *UpstreamFailoverError
 					require.ErrorAs(t, err, &failover)
+					if accountType == AccountTypeOAuth {
+						require.Empty(t, repo.modelRateLimitCalls)
+						require.Zero(t, repo.tempCalls)
+						require.True(t, failover.RetryableOnSameAccount)
+						require.False(t, svc.isOpenAIAccountRuntimeBlocked(account))
+						require.False(t, c.Writer.Written())
+						return
+					}
 					require.Len(t, repo.modelRateLimitCalls, 1)
 					require.False(t, failover.RetryableOnSameAccount, "a matching model cooldown must stop same-account replay")
 					require.True(t, failover.RequestScopedTransient, "do not enable generic account-wide cooldowns")
@@ -97,7 +105,7 @@ func TestOpenAICapacityShedModelRule_StreamReaders(t *testing.T) {
 }
 
 func TestOpenAICapacityShedModelRule_HTTP(t *testing.T) {
-	account := openAICapacityShedModelRuleAccount(AccountTypeOAuth)
+	account := openAICapacityShedModelRuleAccount(AccountTypeAPIKey)
 	repo := &modelNotFoundAccountRepoStub{}
 	svc := &OpenAIGatewayService{rateLimitService: &RateLimitService{accountRepo: repo}}
 	c, _ := gin.CreateTestContext(httptest.NewRecorder())
@@ -155,7 +163,7 @@ func TestOpenAICapacityShedModelRule_ProtectionBoundaries(t *testing.T) {
 func TestOpenAICapacityShedModelRule_WriteFailureDoesNotBlockAccount(t *testing.T) {
 	repo := &modelNotFoundAccountRepoStub{modelRateLimitErr: errors.New("write failed")}
 	svc := &OpenAIGatewayService{rateLimitService: &RateLimitService{accountRepo: repo}}
-	account := openAICapacityShedModelRuleAccount(AccountTypeOAuth)
+	account := openAICapacityShedModelRuleAccount(AccountTypeAPIKey)
 	payload := []byte(`{"type":"error","error":{"code":"server_is_overloaded","message":"overloaded"}}`)
 	failover := svc.newOpenAIStreamFailoverErrorWithModel(nil, account, false, "", payload, "overloaded", "gpt-6.1-sol")
 	require.False(t, failover.RetryableOnSameAccount)
@@ -182,7 +190,7 @@ func TestOpenAICapacityShedModelRule_ErrorFieldsOnly(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			repo := &modelNotFoundAccountRepoStub{}
 			svc := &OpenAIGatewayService{rateLimitService: &RateLimitService{accountRepo: repo}}
-			account := openAICapacityShedModelRuleAccount(AccountTypeOAuth)
+			account := openAICapacityShedModelRuleAccount(AccountTypeAPIKey)
 			if tt.keyword != "" {
 				rule := account.Credentials["temp_unschedulable_rules"].([]any)[0].(map[string]any)
 				rule["keywords"] = []any{tt.keyword}
@@ -206,7 +214,7 @@ func TestOpenAICapacityShedModelRule_ErrorFieldsOnly(t *testing.T) {
 func TestOpenAICapacityShedModelRule_OtherPlatformKeepsDefault(t *testing.T) {
 	repo := &modelNotFoundAccountRepoStub{}
 	svc := &OpenAIGatewayService{rateLimitService: &RateLimitService{accountRepo: repo}}
-	account := openAICapacityShedModelRuleAccount(AccountTypeOAuth)
+	account := openAICapacityShedModelRuleAccount(AccountTypeAPIKey)
 	account.Platform = PlatformGrok
 	payload := []byte(`{"type":"error","error":{"code":"server_is_overloaded","message":"overloaded"}}`)
 	failover := svc.newOpenAIStreamFailoverErrorWithModel(nil, account, false, "", payload, "overloaded", "grok-4")

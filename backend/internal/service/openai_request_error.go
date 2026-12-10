@@ -31,7 +31,7 @@ func isOpenAIDeterministicRequestError(status int, payload []byte) bool {
 	if !errObj.IsObject() {
 		return false
 	}
-	if isOpenAIContentPolicyRejection(payload) {
+	if isOpenAIContentPolicyRejection(payload) || isOpenAIConcurrentRequestLimit(payload) {
 		return false
 	}
 	for _, path := range []string{"response.error.status_code", "response.error.status", "error.status_code", "error.status", "status_code", "status"} {

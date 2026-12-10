@@ -950,6 +950,18 @@ func forwardOAuthChatCompletionsForUpstreamBody(t *testing.T, body []byte) []byt
 	return upstream.lastBody
 }
 
+func TestForwardAsChatCompletions_OAuthPreservesSingleStringToolOutput(t *testing.T) {
+	for _, stream := range []bool{false, true} {
+		body := []byte(fmt.Sprintf(`{"model":"gpt-5.4","messages":[{"role":"assistant","tool_calls":[{"id":"call_original","type":"function","function":{"name":"read_file","arguments":"{}"}}]},{"role":"tool","tool_call_id":"call_original","content":["  exact tool output\n中文  "]}],"stream":%t}`, stream))
+		upstreamBody := forwardOAuthChatCompletionsForUpstreamBody(t, body)
+		require.Equal(t, "function_call_output", gjson.GetBytes(upstreamBody, "input.1.type").String())
+		// The existing Codex transform normalizes both IDs to the fc_ prefix.
+		require.Equal(t, "fc_original", gjson.GetBytes(upstreamBody, "input.1.call_id").String())
+		require.Equal(t, gjson.GetBytes(upstreamBody, "input.0.call_id").String(), gjson.GetBytes(upstreamBody, "input.1.call_id").String())
+		require.Equal(t, "  exact tool output\n中文  ", gjson.GetBytes(upstreamBody, "input.1.output").String())
+	}
+}
+
 func TestForwardAsChatCompletions_OAuthPromotesSystemMessageWithoutDuplication(t *testing.T) {
 	const systemPrompt = "Unique system prefix for token accounting."
 	body := []byte(`{"model":"gpt-5.4","messages":[{"role":"system","content":"` + systemPrompt + `"},{"role":"user","content":"hello"}],"stream":false}`)
