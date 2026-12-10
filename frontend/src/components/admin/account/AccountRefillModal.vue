@@ -448,7 +448,7 @@
                       <button type="button" class="btn btn-secondary mt-2 text-xs" :disabled="busy || !confirmedJobs.includes(job.id)" @click="dismiss(job.id)">{{ t(legacyFendudu(job) ? 'accountRefill.archiveLegacy' : 'accountRefill.dismiss') }}</button>
                     </details>
                   </td>
-                  <td v-if="job.provider === 'muze' || job.provider === 'fendudu'" class="p-2 tabular-nums">1 {{ t('accountRefill.muzeUnit') }}<div class="mt-1 text-xs text-gray-500">{{ t('accountRefill.muzePrepaid') }}</div></td>
+                  <td v-if="job.provider === 'muze' || job.provider === 'fendudu'" class="p-2 tabular-nums">1 {{ t('accountRefill.muzeUnit') }}<div class="mt-1 text-xs text-gray-500">{{ t(job.provider === 'fendudu' && job.supplier_status === 'pay_failed' ? 'accountRefill.fenduduPaymentFundsPending' : 'accountRefill.muzePrepaid') }}</div></td>
                   <td v-else class="p-2 tabular-nums">{{ number(job.price) }}<div class="mt-1 whitespace-nowrap text-xs text-gray-500">{{ t(`accountRefill.${job.budget_released ? 'amountReleased' : job.supplier_status === 'succeeded' ? 'amountCharged' : 'amountHeld'}`) }}</div></td>
                   <td class="whitespace-nowrap p-2 tabular-nums">{{ elapsed(job) }}</td>
                   <td class="whitespace-nowrap p-2 text-xs">{{ date(job.created_at) }}</td>
@@ -723,6 +723,7 @@ const date = (v: string | null | undefined) => !v || v.startsWith('0001') ? '—
 const stateLabel = (state: string) => te(`accountRefill.states.${state}`) ? t(`accountRefill.states.${state}`) : state
 const entitlementLabel = (state?: string) => state && te(`accountRefill.entitlements.${state}`) ? t(`accountRefill.entitlements.${state}`) : state || t('accountRefill.unknown')
 function supplierStateLabel(state: string, provider: RefillJob['provider']) {
+  if (provider === 'fendudu' && te(`accountRefill.fenduduStages.${state}`)) return t(`accountRefill.fenduduStages.${state}`)
   if (provider === 'muze' && te(`accountRefill.muzeStages.${state}`)) return t(`accountRefill.muzeStages.${state}`)
   return ['queued', 'processing', 'succeeded', 'failed', 'review'].includes(state) ? stateLabel(state) : t('accountRefill.states.supplier_unknown')
 }

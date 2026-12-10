@@ -203,7 +203,28 @@ func (s *AccountRefillService) advanceFenduduJob(ctx context.Context, state *acc
 	if expires := cycle.expiresAt(); expires != nil {
 		j.SupplierExpiresAt = expires
 	}
+	// Keep positive evidence across polls/restarts; a later incomplete failure
+	// response must not erase an earlier payment or delivery confirmation.
+	j.FenduduPaymentObserved = j.FenduduPaymentObserved || fenduduPaymentObserved(cycle, *j)
 	j.SupplierStatus = string([]rune(cycle.Status)[:refillMin(len([]rune(cycle.Status)), 128)])
+	if cycle.Status == "pay_failed" {
+		if j.FenduduPaymentObserved {
+			j.Status, j.Error = "blocked", "粉嘟嘟返回支付失败，但原单存在已支付或已交付记录，需核对；未按失败重补"
+			return persist()
+		}
+		j.Status, j.Error, j.FinishedAt = "failed", "粉嘟嘟确认支付失败，本单不再等待交付；次数或积分是否退回以号商记录为准", &now
+		// Supply failure ends the in-flight slot, not the financial reservation.
+		// Refresh the catalog before any replacement; never fabricate a refund.
+		j.BudgetReleased, j.ResultReady = false, false
+		state.Fendudu.CheckedAt = nil
+		if err := s.confirmRefillFailure(ctx, state, j); err != nil {
+			return err
+		}
+		if err := s.notifyRefillFailed(ctx, state, j, persist); err != nil {
+			return err
+		}
+		return persist()
+	}
 	if cycle.Status == "order_stopped" {
 		j.Status, j.Error, j.FinishedAt, j.BudgetReleased = "failed", "粉嘟嘟已停止订单，未扣预购次数", &now, true
 		if err := s.confirmRefillFailure(ctx, state, j); err != nil {
@@ -211,6 +232,13 @@ func (s *AccountRefillService) advanceFenduduJob(ctx context.Context, state *acc
 		}
 		if err := s.notifyRefillFailed(ctx, state, j, persist); err != nil {
 			return err
+		}
+		return persist()
+	}
+	if cycle.Status == "pay_retry" || cycle.Status == "pay_timeout" {
+		j.Status, j.Error = "processing", "粉嘟嘟正在重试支付，继续查询原订单"
+		if cycle.Status == "pay_timeout" {
+			j.Error = "粉嘟嘟支付超时，继续核对原订单；未确认支付失败"
 		}
 		return persist()
 	}
@@ -248,6 +276,21 @@ func (s *AccountRefillService) advanceFenduduJob(ctx context.Context, state *acc
 		return err
 	}
 	return persist()
+}
+
+func fenduduPaymentObserved(c *fenduduCycle, j AccountRefillJob) bool {
+	if j.AccountID != 0 || j.ResultReady || c.Pushed || strings.TrimSpace(c.PaidAt) != "" ||
+		strings.TrimSpace(c.PushedAt) != "" || strings.TrimSpace(c.MergedAt) != "" ||
+		c.AccountID != "" && c.AccountID != "0" || c.DeliveryStatus != "" && c.DeliveryStatus != "pending_payment" {
+		return true
+	}
+	paidStatuses := []string{"paid", "prewarming", "seated", "merging", "merged", "closed", "refunding", "refund_hold", "merge_failed"}
+	return slices.Contains(paidStatuses, c.Status) || slices.Contains(paidStatuses, j.SupplierStatus)
+}
+
+func confirmedFenduduPaymentFailure(j AccountRefillJob) bool {
+	return j.activeFendudu() && j.Status == "failed" && j.SupplierStatus == "pay_failed" &&
+		j.SupplierID != "" && !j.FenduduPaymentObserved && j.AccountID == 0
 }
 
 func (s *AccountRefillService) fenduduPushedAccount(ctx context.Context, j *AccountRefillJob, cycle *fenduduCycle) (*Account, error) {

@@ -84,6 +84,9 @@ func (s *AccountRefillService) recoverFenduduOrder(ctx context.Context, token st
 	if err := s.fenduduRecoveryUnambiguous(ctx, state, j, cycle); err != nil {
 		return nil, err
 	}
+	if !cycle.Pushed && cycle.Status == "pay_failed" {
+		return cycle, nil
+	}
 	if !cycle.Pushed {
 		return cycle, errFenduduPushPending
 	}

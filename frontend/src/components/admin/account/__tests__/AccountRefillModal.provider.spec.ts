@@ -11,7 +11,9 @@ vi.mock('@/api/admin', () => ({ adminAPI: { proxies: { testProxy: vi.fn() } } })
 vi.mock('@/stores/app', () => ({ useAppStore: () => ({ showSuccess: vi.fn(), showError: vi.fn() }) }))
 vi.mock('@/components/auth/TotpStepUpDialog.vue', () => ({ default: { template: '<div />' } }))
 vi.mock('vue-i18n', () => ({ useI18n: () => ({ te: () => true, t: (key: string, values: Record<string, string> = {}) => {
-  const text = zh[key.replace('accountRefill.', '') as keyof typeof zh]
+  const text = key.startsWith('accountRefill.fenduduStages.')
+    ? zh.fenduduStages[key.replace('accountRefill.fenduduStages.', '') as keyof typeof zh.fenduduStages]
+    : zh[key.replace('accountRefill.', '') as keyof typeof zh]
   return typeof text === 'string' ? text.replace(/\{(\w+)\}/g, (_, name: string) => values[name] || '') : key
 } }) }))
 
@@ -47,6 +49,24 @@ async function selectTab(wrapper: Awaited<ReturnType<typeof open>>, tab: 'manual
 function saved(): ManualRefillRequest[] { return JSON.parse(sessionStorage.getItem(storageKey) || '[]') }
 
 describe('Manual refill supplier isolation', () => {
+  it('labels payment failures and unconfirmed funds separately from delivery and retries', async () => {
+    get.mockResolvedValue({ ...response(), jobs: ['pay_failed', 'pay_retry', 'pay_timeout'].map((state, i) => ({
+      id: `payment-${i}`, provider: 'fendudu', fendudu_version: 2, supplier_id: `rvc_${i}`,
+      status: state === 'pay_failed' ? 'failed' : 'processing', supplier_status: state,
+      budget_released: false, created_at: new Date().toISOString(), plan: 'promax'
+    })) })
+    const w = await open('fendudu')
+    await w.findAll('nav button').find(b => b.text() === zh.progress)!.trigger('click')
+    await flushPromises()
+    const statuses = w.findAll('[data-testid="refill-supplier-status"]').map(node => node.text())
+    expect(statuses[0]).toContain('支付失败')
+    expect(statuses[1]).toContain('支付重试中')
+    expect(statuses[2]).toContain('支付超时')
+    expect(w.get('[data-testid="refill-jobs"]').text()).toContain(zh.fenduduPaymentFundsPending)
+    expect(w.get('[data-testid="refill-jobs"]').text()).not.toContain(zh.amountReleased)
+    expect(manual).not.toHaveBeenCalled()
+    w.unmount()
+  })
   beforeEach(() => {
     sessionStorage.clear(); vi.useFakeTimers(); vi.resetAllMocks()
     get.mockImplementation(async (group?: number) => response(group))

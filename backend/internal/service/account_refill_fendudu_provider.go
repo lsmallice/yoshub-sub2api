@@ -93,6 +93,9 @@ type fenduduCycle struct {
 	AccountID      string `json:"sub2api_account_id"`
 	Email          string `json:"account_email"`
 	CreatedAt      string `json:"created_at"`
+	PaidAt         string `json:"paid_at"`
+	MergedAt       string `json:"merged_at"`
+	DeliveryStatus string `json:"delivery_status"`
 	PushedAt       string `json:"pushed_at"`
 	RevokeAt       string `json:"revoke_at"`
 	DeadlineAt     string `json:"deadline_at"`
