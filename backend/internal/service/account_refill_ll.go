@@ -72,6 +72,10 @@ type LLRefillView struct {
 
 func (state *accountRefillState) viewLL() LLRefillView {
 	f := state.LL
+	baseURL := f.BaseURL
+	if baseURL == "" && f.EncryptedToken == "" {
+		baseURL = defaultLLBaseURL
+	}
 	day := time.Now().In(refillTimezone).Format("2006-01-02")
 	var reserved int64
 	for _, j := range state.Jobs {
@@ -79,7 +83,7 @@ func (state *accountRefillState) viewLL() LLRefillView {
 			reserved += j.LLOrder.ExpectedPriceCents
 		}
 	}
-	return LLRefillView{f.EncryptedToken != "", f.BaseURL, f.FundingMode, f.Products, f.Wallet, f.CheckedAt, f.Usage[day], reserved}
+	return LLRefillView{f.EncryptedToken != "", baseURL, f.FundingMode, f.Products, f.Wallet, f.CheckedAt, f.Usage[day], reserved}
 }
 
 func validLLFunding(mode string) bool { return mode == "auto" || mode == "self" || mode == "shared" }

@@ -295,7 +295,7 @@
         <p v-if="otherProviderPending" class="text-sm text-amber-700" data-testid="manual-other-provider-pending">{{ t('accountRefill.otherProviderPending', { provider: otherPendingNames }) }}</p>
         <section v-if="isLL" class="space-y-4" data-testid="ll-connection">
           <div class="grid gap-4 sm:grid-cols-2">
-            <label><span class="input-label">{{ t('accountRefill.llBaseURL') }}</span><input v-model="llBaseURL" type="url" autocomplete="off" class="input" placeholder="https://market.example.com" :disabled="busy" data-testid="ll-base-url" /></label>
+            <label><span class="input-label">{{ t('accountRefill.llBaseURL') }}</span><input v-model="llBaseURL" type="url" autocomplete="off" class="input" placeholder="https://shop.laoliimage2.win" :disabled="busy" data-testid="ll-base-url" /></label>
             <label><span class="input-label">{{ t('accountRefill.llToken') }} · {{ t(view.ll?.token_configured ? 'accountRefill.configured' : 'accountRefill.unconfigured') }}</span><input v-model="llToken" type="password" autocomplete="new-password" class="input" placeholder="mk_…" :disabled="busy" data-testid="ll-token" /></label>
             <label><span class="input-label">{{ t('accountRefill.llFunding') }}</span><select v-model="llFunding" class="input" :disabled="busy" data-testid="ll-funding"><option value="auto">{{ t('accountRefill.llFundingAuto') }}</option><option value="self">{{ t('accountRefill.llFundingSelf') }}</option><option value="shared">{{ t('accountRefill.llFundingShared') }}</option></select></label>
           </div>

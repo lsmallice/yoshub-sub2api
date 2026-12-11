@@ -15,7 +15,10 @@ import (
 	"time"
 )
 
-const refillProviderLL = "ll"
+const (
+	refillProviderLL = "ll"
+	defaultLLBaseURL = "https://shop.laoliimage2.win/api/customer/v1"
+)
 
 type LLProduct struct {
 	ID             string `json:"id"`

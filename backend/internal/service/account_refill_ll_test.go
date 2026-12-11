@@ -527,6 +527,20 @@ func TestLLRefillRejectsOrderAlreadyClaimedByAnotherTask(t *testing.T) {
 	require.Len(t, p.orders, 2)
 }
 
+func TestLLRefillDefaultAddressDoesNotConfigureOrRetargetConnection(t *testing.T) {
+	state, err := decodeAccountRefillState("")
+	require.NoError(t, err)
+	view := state.viewLL()
+	require.Equal(t, defaultLLBaseURL, view.BaseURL)
+	require.False(t, view.TokenConfigured)
+	require.Empty(t, state.LL.BaseURL)
+
+	state.LL.EncryptedToken = "existing-ciphertext"
+	require.Empty(t, state.viewLL().BaseURL)
+	state.LL.BaseURL = "https://custom.example.test/api/customer/v1"
+	require.Equal(t, state.LL.BaseURL, state.viewLL().BaseURL)
+}
+
 func TestLLRefillConfigurationPreservesPendingIdentityAndSecrets(t *testing.T) {
 	s, store, p, _ := llHarness(t)
 	ctx := context.Background()
