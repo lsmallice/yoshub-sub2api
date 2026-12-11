@@ -24,5 +24,5 @@ func validRefillPlanID(plan string) bool {
 // 1208 IDs, while rejecting reserved map keys and credential-shaped values.
 func validRefillPlanSetting(plan string) bool {
 	return (validRefillPlanID(plan) || validFenduduPlan(plan)) &&
-		!fenduduAPIKeyPattern.MatchString(plan) && !strings.HasPrefix(strings.ToLower(plan), "tk_")
+		!fenduduAPIKeyPattern.MatchString(plan) && !strings.HasPrefix(strings.ToLower(plan), "tk_") && !strings.HasPrefix(strings.ToLower(plan), "mk_")
 }

@@ -20,6 +20,7 @@
               <button v-admin-write class="btn btn-secondary" data-testid="open-muze-refill" @click="refillInitialTab = 'muze'; showAccountRefill = true">{{ t('accountRefill.muze') }}</button>
               <button v-admin-write class="btn btn-secondary" data-testid="open-fendudu-refill" @click="refillInitialTab = 'fendudu'; showAccountRefill = true">{{ t('accountRefill.fendudu') }}</button>
               <button v-admin-write class="btn btn-secondary" data-testid="open-558669-refill" @click="refillInitialTab = 'supplier558669'; showAccountRefill = true">{{ t('accountRefill.supplier558669') }}</button>
+              <button v-admin-write class="btn btn-secondary" data-testid="open-ll-refill" @click="refillInitialTab = 'll'; showAccountRefill = true">{{ t('accountRefill.ll') }}</button>
             </template>
             <template #after>
               <!-- Auto Refresh Dropdown -->
@@ -646,7 +647,7 @@ const showExportDataDialog = ref(false)
 const includeProxyOnExport = ref(true)
 const showBulkEdit = ref(false)
 const showAccountRefill = ref(false)
-const refillInitialTab = ref<'connection' | 'manual' | 'muze' | 'fendudu' | 'supplier558669'>('connection')
+const refillInitialTab = ref<'connection' | 'manual' | 'muze' | 'fendudu' | 'supplier558669' | 'll'>('connection')
 const showScheduling = ref(false)
 const schedulingMetadata = ref<Record<number, AccountSchedulingMetadata>>({})
 const schedulingMetadataFailed = ref(false)

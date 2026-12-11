@@ -7,6 +7,15 @@ vi.mock('@/api/client', () => ({ apiClient: { get, post, put } }))
 describe('refill delivery download transport', () => {
   beforeEach(() => { get.mockReset(); post.mockReset(); put.mockReset() })
 
+  it('reads LL catalog and saves the group connection without purchasing', async () => {
+    get.mockResolvedValue({ data: { products: [] } }); put.mockResolvedValue({ data: {} })
+    await accountRefillAPI.llProducts(7)
+    expect(get).toHaveBeenCalledWith('/admin/accounts/refill/ll/products', { params: { group_id: 7 }, timeout: 65000 })
+    await accountRefillAPI.configureLL(7, 'https://market.example.test', 'mk_fixture', 'self', 3)
+    expect(put).toHaveBeenCalledWith('/admin/accounts/refill/ll', { base_url: 'https://market.example.test', api_token: 'mk_fixture', funding_mode: 'self', revision: 3 }, { params: { group_id: 7 }, timeout: 65000 })
+    expect(post).not.toHaveBeenCalled()
+  })
+
   it('scopes Fendudu catalog, configuration and original-order reconciliation to the selected group', async () => {
     get.mockResolvedValue({ data: { products: [{ product: 'new-category' }] } })
     expect(await accountRefillAPI.fenduduProducts(7)).toEqual({ products: [{ product: 'new-category' }] })

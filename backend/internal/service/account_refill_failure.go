@@ -13,7 +13,7 @@ func refillImmediateFailureRetryEnabled(c AccountRefillConfig) bool {
 // A confirmed failure makes an existing demand slot eligible for immediate retry. It never
 // adds demand or submits from a second worker. Old terminal jobs are not replayed.
 func markRefillFailureReplacement(state *accountRefillState, job *AccountRefillJob) {
-	if job.Provider != "" && job.Provider != refillProviderMuze && job.Provider != refillProvider558669 && job.Provider != refillProviderFendudu || job.isBackup() || job.MuzeFallbackJobID != "" || job.ManualRequestID != "" || job.DailyBatchID != "" || job.Reason == "手动补号" || job.AccountID != 0 {
+	if job.Provider != "" && job.Provider != refillProviderMuze && job.Provider != refillProvider558669 && job.Provider != refillProviderFendudu && job.Provider != refillProviderLL || job.isBackup() || job.MuzeFallbackJobID != "" || job.ManualRequestID != "" || job.DailyBatchID != "" || job.Reason == "手动补号" || job.AccountID != 0 {
 		return
 	}
 	if job.TimeoutIgnoredAt != nil {
@@ -54,7 +54,7 @@ func nextRefillFailureReplacement(state *accountRefillState) int {
 	selected := -1
 	for i, j := range state.Jobs {
 		if !j.ReplacementPending || j.ReplacementJobID != "" || j.isBackup() || j.MuzeFallbackJobID != "" ||
-			j.Provider != "" && j.Provider != refillProviderMuze && j.Provider != refillProvider558669 && j.Provider != refillProviderFendudu || !confirmedRefillFailure(j) ||
+			j.Provider != "" && j.Provider != refillProviderMuze && j.Provider != refillProvider558669 && j.Provider != refillProviderFendudu && j.Provider != refillProviderLL || !confirmedRefillFailure(j) ||
 			j.ManualRequestID != "" || j.DailyBatchID != "" || j.Reason == "手动补号" || j.AccountID != 0 ||
 			j.GroupID != state.Config.GroupID || j.Mode != state.Config.Mode ||
 			j.RotationGeneration != state.RotationGeneration {

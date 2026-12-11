@@ -1,7 +1,30 @@
 import { apiClient } from '../client'
 import type { AccountIPv6RotationConfig } from '@/types'
 
-export type RefillProvider = '1208' | 'muze' | '558669' | 'fendudu'
+export type RefillProvider = '1208' | 'muze' | '558669' | 'fendudu' | 'll'
+export interface LLProduct {
+  id: string
+  title: string
+  price_cents: number
+  stock?: number | null
+  can_purchase?: boolean | null
+  delivery_mode?: string
+  status?: string
+  type?: string
+  expired?: boolean
+  closed?: boolean
+  aftersale_terms?: string
+}
+export interface LLRefillView {
+  token_configured: boolean
+  base_url: string
+  funding_mode: 'auto' | 'self' | 'shared' | ''
+  products: LLProduct[] | null
+  wallet: { available_cents: number; shared_credit_available_cents: number; purchasing_power_cents: number } | null
+  checked_at: string | null
+  daily_cents: number
+  reserved_cents: number
+}
 export interface RefillCatalog {
   available: number
   reserved?: number
@@ -39,6 +62,7 @@ export interface RefillDeliveryConfig {
   model_mapping: Record<string, string>
 }
 export interface RefillConfig {
+  ll?: { max_unit_price_cents: number; daily_max_cents: number } | null
   emergency_concurrency?: { enabled: boolean; limit: number }
   primary_provider?: RefillProvider
   supplier_558669?: { max_unit_price: number; daily_max_points: number } | null
@@ -86,7 +110,7 @@ export interface RefillConfig {
 }
 export interface RefillJob {
   fendudu_version?: number
-  provider?: 'muze' | 'fendudu' | '558669'
+  provider?: 'muze' | 'fendudu' | '558669' | 'll'
   entitlement_status?: string
   delivery_version?: number
   applied_delivery_version?: number
@@ -126,7 +150,7 @@ export interface RefillJob {
 }
 export interface ManualRefillRequest {
   fendudu_version?: number
-  provider?: 'muze' | '558669' | 'fendudu'
+  provider?: 'muze' | '558669' | 'fendudu' | 'll'
 	force?: boolean
 	group_id?: number
   request_id: string
@@ -170,6 +194,7 @@ export interface FenduduCatalog {
   checked_at: string | null
 }
 export interface RefillView {
+  ll?: LLRefillView
   fendudu?: FenduduCatalog
   emergency_since?: string | null
   supplier_558669?: Supplier558669View
@@ -214,6 +239,12 @@ export interface RefillView {
   import_expiry_offset_minutes: number
 }
 export const accountRefillAPI = {
+  async llProducts(groupID: number) {
+    return (await apiClient.get<LLRefillView>('/admin/accounts/refill/ll/products', { params: { group_id: groupID }, timeout: 65000 })).data
+  },
+  async configureLL(groupID: number, base_url: string, api_token: string, funding_mode: string, revision: number) {
+    return (await apiClient.put<RefillView>('/admin/accounts/refill/ll', { base_url, api_token, funding_mode, revision }, { params: { group_id: groupID }, timeout: 65000 })).data
+  },
   async catalog558669(groupID: number) {
     return (await apiClient.get<Supplier558669View>('/admin/accounts/refill/558669/catalog', { params: { group_id: groupID }, timeout: 40000 })).data
   },

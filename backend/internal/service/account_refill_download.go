@@ -93,6 +93,9 @@ func (s *AccountRefillService) DownloadDelivery(ctx context.Context, id string) 
 	if job == nil {
 		return nil, refillDownloadError(http.StatusNotFound, "当前分组没有此补号任务")
 	}
+	if job.Provider == refillProviderLL {
+		return s.downloadLL(ctx, id)
+	}
 	if job.legacyFendudu() {
 		return nil, refillDownloadError(http.StatusGone, "旧号商订单已转为历史记录")
 	}

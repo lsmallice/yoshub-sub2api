@@ -235,6 +235,9 @@ func (s *AccountRefillService) notifyRefillTimeoutRetry(ctx context.Context, sta
 				label = "已创建超时补单"
 			}
 			result = fmt.Sprintf("%s，套餐 %s，预占 %g 积分；新号商任务：%s；当前状态：%s。", label, job.Plan, job.Price, refillSupplierTaskID(job), job.Status)
+			if job.Provider == refillProviderLL {
+				result = fmt.Sprintf("%s，LL 商品 %s，预算 %.2f 元；新号商订单：%s；当前状态：%s。", label, job.Plan, job.Price, refillSupplierTaskID(job), job.Status)
+			}
 			break
 		}
 	}

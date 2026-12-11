@@ -310,6 +310,9 @@ func validFenduduPlan(plan string) bool {
 		plan != "__proto__" && plan != "constructor" && plan != "prototype"
 }
 func validRefillProviderPlan(provider, plan string) bool {
+	if provider == refillProviderLL {
+		return validLLID(plan)
+	}
 	if provider == "" || provider == "1208" {
 		return validRefillPlanID(plan)
 	}
@@ -327,7 +330,8 @@ func (j AccountRefillJob) activeFendudu() bool {
 func (j AccountRefillJob) legacyFendudu() bool {
 	return j.Provider == refillProviderFendudu && !j.activeFendudu()
 }
-func stampFenduduJob(j *AccountRefillJob, state *accountRefillState) {
+func stampRefillSupplierJob(j *AccountRefillJob, state *accountRefillState) {
+	stampLLJob(j, state)
 	if j.Provider == refillProviderFendudu {
 		j.FenduduVersion, j.FenduduConnectionID = 2, state.Fendudu.ConnectionID
 	}

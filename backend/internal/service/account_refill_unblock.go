@@ -22,7 +22,7 @@ func (s *AccountRefillService) ReleaseScheduling(ctx context.Context, id string)
 			if job.SchedulingReleasedAt != nil {
 				return nil
 			}
-			if !job.pending() || job.AccountID != 0 || (job.Provider != "" && job.Provider != refillProviderMuze && job.Provider != refillProvider558669 && !job.activeFendudu()) ||
+			if !job.pending() || job.AccountID != 0 || (job.Provider != "" && job.Provider != refillProviderMuze && job.Provider != refillProvider558669 && job.Provider != refillProviderLL && !job.activeFendudu()) ||
 				(job.SupplierID == "" && job.SubmissionStartedAt == nil) {
 				return errors.New("仅已提交且尚未导入的任务可以解除补号阻塞")
 			}
