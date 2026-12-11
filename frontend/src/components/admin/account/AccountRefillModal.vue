@@ -434,7 +434,7 @@
                     <div class="max-w-48 break-all text-xs text-gray-500">{{ job.supplier_id || t('accountRefill.supplierIDPending') }}</div>
                     <div v-if="job.account_id" class="text-xs">{{ t('accountRefill.account') }} #{{ job.account_id }}</div>
                     <div v-if="job.provider || job.supplier_expires_at" class="mt-1 text-xs" :data-testid="job.provider === 'muze' ? 'muze-supplier-expiry' : 'refill-supplier-expiry'">
-                      {{ t('accountRefill.supplierReclaimAt') }}：{{ job.supplier_expires_at ? formatSupplierTime(new Date(job.supplier_expires_at * 1000)) : legacyFendudu(job) ? '—' : t('accountRefill.supplierExpiryPending') }}
+                      {{ t('accountRefill.supplierReclaimAt') }}：{{ job.supplier_expires_at ? formatSupplierTime(new Date(job.supplier_expires_at * 1000)) : job.provider === 'll' && job.ll_receipt_expires_at ? `${formatSupplierTime(new Date(job.ll_receipt_expires_at * 1000))} (${t('accountRefill.llEstimated')})` : legacyFendudu(job) ? '—' : t('accountRefill.supplierExpiryPending') }}
                     </div>
                   </td>
                   <td class="min-w-56 max-w-80 break-words p-2" data-testid="refill-job-reason">

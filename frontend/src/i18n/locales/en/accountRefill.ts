@@ -1,6 +1,8 @@
 export default {
   "ll": "LL refill",
   "llBaseURL": "LL marketplace URL",
+  "llEstimated": "Estimated",
+  "expirySource_supplier_estimate": "Supplier receipt estimate",
   "llToken": "LL customer API key",
   "llFunding": "Payment source",
   "llFundingAuto": "Automatic (shared credit when personal balance is insufficient)",

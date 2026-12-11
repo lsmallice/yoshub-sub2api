@@ -6,6 +6,8 @@ import (
 	"time"
 )
 
+var errRefillMissingLease = errors.New("交付缺少有效租期")
+
 // Both download deliveries and supplier-pushed accounts use the same saved policy.
 func (s *AccountRefillService) refillDeliveryInput(ctx context.Context, j *AccountRefillJob, delivery *RefillDelivery) (*CreateAccountInput, error) {
 	return s.buildRefillDeliveryInput(ctx, j, delivery, false)
@@ -43,7 +45,7 @@ func (s *AccountRefillService) buildRefillDeliveryInput(ctx context.Context, j *
 		deadline = j.ExpiresAt
 	}
 	if deadline == nil || *deadline <= 0 || *deadline > 253402214399 || (!allowExpired && *deadline <= time.Now().Unix()) {
-		return nil, errors.New("交付缺少有效租期")
+		return nil, errRefillMissingLease
 	}
 	if j.DeliveryConfig.ExpiryMode == "fixed" && j.DeliveryConfig.FixedExpiresAt != nil && *j.DeliveryConfig.FixedExpiresAt < *deadline {
 		deadline = j.DeliveryConfig.FixedExpiresAt
@@ -94,13 +96,20 @@ func (s *AccountRefillService) buildRefillDeliveryInput(ctx context.Context, j *
 	if j.ExpiresAt != nil {
 		extra[AccountSourceExpiryExtraKey] = *j.ExpiresAt
 	}
-	if j.Provider == "" || j.Provider == refillProvider558669 || j.Provider == refillProviderLL {
+	estimatedLL := j.Provider == refillProviderLL && j.SupplierExpiresAt == nil && j.LLReceiptExpiresAt != nil
+	if j.Provider == "" || j.Provider == refillProvider558669 || (j.Provider == refillProviderLL && !estimatedLL && j.SupplierExpiresAt == nil) {
 		// 1208 may send the supplier lease only with the delivered account.
 		if source, ok := extra[AccountSourceExpiryExtraKey].(int64); ok && source > 0 && source <= 253402214399 {
 			j.SupplierExpiresAt = &source
 		}
 	}
 	extra[AccountSourceExpiryOriginExtraKey] = "supplier_api"
+	if estimatedLL {
+		extra[AccountSourceExpiryOriginExtraKey] = "supplier_estimate"
+		extra[AccountSourceExpiryExtraKey] = *j.LLReceiptExpiresAt
+	} else if j.Provider == refillProviderLL && j.SupplierExpiresAt != nil {
+		extra[AccountSourceExpiryExtraKey] = *j.SupplierExpiresAt
+	}
 	extra[AccountSourceExpiryCheckedExtraKey] = time.Now().UTC().Format(time.RFC3339)
 	if len(j.DeliveryConfig.ModelMapping) > 0 {
 		credentials["model_mapping"] = j.DeliveryConfig.ModelMapping

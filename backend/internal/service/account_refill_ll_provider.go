@@ -75,9 +75,15 @@ type llAccountStatus struct {
 }
 
 type llTiming struct {
-	LimitedAccount bool   `json:"limited_account"`
-	ExpiresAt      *int64 `json:"expires_at"`
-	EstimatedUntil *int64 `json:"estimated_until"`
+	LimitedAccount  *bool  `json:"limited_account"`
+	ExpiresAt       *int64 `json:"expires_at"`
+	EstimatedUntil  *int64 `json:"estimated_until"`
+	ValidityMinutes int64  `json:"validity_minutes"`
+	ReceiptSource   string `json:"receipt_source"`
+	Receipt         struct {
+		StartedAt      int64 `json:"started_at"`
+		EstimatedUntil int64 `json:"estimated_until"`
+	} `json:"receipt"`
 }
 
 type llOrder struct {
@@ -93,10 +99,27 @@ type llOrder struct {
 
 func (o *llOrder) lease() *int64 {
 	// estimated_until is a display estimate, never a supplier lease.
-	if o != nil && o.Timing.LimitedAccount && o.Timing.ExpiresAt != nil && *o.Timing.ExpiresAt > 0 && *o.Timing.ExpiresAt <= 253402214399 {
+	if o != nil && o.Timing.LimitedAccount != nil && *o.Timing.LimitedAccount && o.Timing.ExpiresAt != nil && *o.Timing.ExpiresAt > 0 && *o.Timing.ExpiresAt <= 253402214399 {
 		return o.Timing.ExpiresAt
 	}
 	return nil
+}
+
+func (o *llOrder) nonLimited() bool {
+	return o != nil && o.Timing.LimitedAccount != nil && !*o.Timing.LimitedAccount && o.Timing.ExpiresAt == nil
+}
+
+func (o *llOrder) receiptEstimate() *int64 {
+	if !o.nonLimited() || (o.Timing.ReceiptSource != "download" && o.Timing.ReceiptSource != "sub2_import") {
+		return nil
+	}
+	r := o.Timing.Receipt
+	if o.Timing.ValidityMinutes < 1 || o.Timing.ValidityMinutes > 525600 ||
+		r.StartedAt <= 0 || r.EstimatedUntil <= r.StartedAt || r.EstimatedUntil > 253402214399 ||
+		r.EstimatedUntil-r.StartedAt != o.Timing.ValidityMinutes*60 {
+		return nil
+	}
+	return &r.EstimatedUntil
 }
 
 func validateLLOrder(o *llOrder, j AccountRefillJob) error {

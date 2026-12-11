@@ -43,6 +43,9 @@ func (a *Account) SourceExpiresAt() (*time.Time, string) {
 				if key == AccountSourceExpiryExtraKey && a.Extra[AccountSourceExpiryOriginExtraKey] == "supplier_api" {
 					origin = "supplier_api"
 				}
+				if key == AccountSourceExpiryExtraKey && a.Extra[AccountSourceExpiryOriginExtraKey] == "supplier_estimate" {
+					origin = "supplier_estimate"
+				}
 				return &t, origin
 			}
 		}
@@ -57,7 +60,7 @@ func (a *Account) SourceExpiresAt() (*time.Time, string) {
 // retention deadline or a pending supplier lookup is not a known reclaim time.
 func (a *Account) supplierReclaimAt() (*time.Time, string) {
 	at, origin := a.SourceExpiresAt()
-	if origin != "supplier_api" && origin != "import" {
+	if origin != "supplier_api" && origin != "supplier_estimate" && origin != "import" {
 		return nil, origin
 	}
 	return at, origin

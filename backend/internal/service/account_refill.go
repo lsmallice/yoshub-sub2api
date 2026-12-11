@@ -259,6 +259,7 @@ func (c AccountRefillConfig) importConcurrencyForQuote(quote RefillQuote) int {
 
 type AccountRefillJob struct {
 	LLOrder                *llOrderPayload             `json:"ll_order,omitempty"`
+	LLReceiptExpiresAt     *int64                      `json:"ll_receipt_expires_at,omitempty"`
 	EntitlementStatus      string                      `json:"entitlement_status,omitempty"`
 	DeliveryVersion        int64                       `json:"delivery_version,omitempty"`
 	AppliedDeliveryVersion int64                       `json:"applied_delivery_version,omitempty"`

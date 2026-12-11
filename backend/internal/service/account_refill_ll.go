@@ -376,5 +376,6 @@ func (state *accountRefillState) releaseLLBudget(j *AccountRefillJob) {
 
 func (j AccountRefillJob) needsLLSync(now time.Time) bool {
 	return j.Provider == refillProviderLL && j.Status == "imported" && j.AccountID > 0 && !j.CredentialsSyncStopped &&
-		(j.SupplierExpiresAt != nil && !refillDeliveryExpired(j.SupplierExpiresAt, now))
+		((j.SupplierExpiresAt != nil && !refillDeliveryExpired(j.SupplierExpiresAt, now)) ||
+			(j.SupplierExpiresAt == nil && j.LLReceiptExpiresAt != nil && !refillDeliveryExpired(j.LLReceiptExpiresAt, now)))
 }

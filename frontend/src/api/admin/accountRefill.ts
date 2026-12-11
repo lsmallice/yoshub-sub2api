@@ -143,6 +143,7 @@ export interface RefillJob {
   finished_at?: string
   expires_at?: number | null
   supplier_expires_at?: number | null
+  ll_receipt_expires_at?: number | null
   error?: string
   account_id?: number
   attempts: number

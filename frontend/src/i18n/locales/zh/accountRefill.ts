@@ -1,6 +1,8 @@
 export default {
   "ll": "LL 补号",
   "llBaseURL": "LL 商城地址",
+  "llEstimated": "预计",
+  "expirySource_supplier_estimate": "号商收货倒计时 · 预计",
   "llToken": "LL 客户 API 密钥",
   "llFunding": "付款来源",
   "llFundingAuto": "自动（本人余额不足时使用代付）",

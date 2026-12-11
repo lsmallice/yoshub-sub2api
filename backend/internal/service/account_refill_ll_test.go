@@ -30,6 +30,7 @@ type llFixture struct {
 	downloads     int
 	lease         int64
 	missingLease  bool
+	nonLimited    bool
 	afterDownload func()
 	catalogErr    error
 }
@@ -68,8 +69,16 @@ func (p *llFixture) Delivery(context.Context, string, string) (*RefillDelivery, 
 	}
 	var d RefillDelivery
 	require.NoError(p.t, json.Unmarshal([]byte(fmt.Sprintf(`{"type":"sub2api-data","version":1,"proxies":[],"accounts":[{"name":"fixture","platform":"openai","type":"oauth","credentials":{"access_token":"token-%d","refresh_token":"refresh","email":"fixture@example.test","chatgpt_account_id":"acct-1"}}]}`, p.order.AccountStatus.Generation)), &d))
-	if !p.missingLease {
-		p.order.Timing = llTiming{LimitedAccount: true, ExpiresAt: &p.lease}
+	if p.nonLimited {
+		limited := false
+		p.order.Timing = llTiming{LimitedAccount: &limited, EstimatedUntil: &p.lease}
+		p.order.Timing.ValidityMinutes = 120
+		p.order.Timing.ReceiptSource = "download"
+		p.order.Timing.Receipt.StartedAt = p.lease - 120*60
+		p.order.Timing.Receipt.EstimatedUntil = p.lease
+	} else if !p.missingLease {
+		limited := true
+		p.order.Timing = llTiming{LimitedAccount: &limited, ExpiresAt: &p.lease}
 	}
 	if p.afterDownload != nil {
 		p.afterDownload()

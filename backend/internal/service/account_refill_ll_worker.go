@@ -120,7 +120,7 @@ func (s *AccountRefillService) advanceLL(ctx context.Context, state *accountRefi
 	j.NextAttemptAt = nextRefillOrderPoll(nil)
 	if expires := order.lease(); expires != nil {
 		j.SupplierExpiresAt = expires
-		if !imported {
+		if !imported && (j.ExpiresAt == nil || *expires < *j.ExpiresAt) {
 			j.ExpiresAt = expires
 		}
 	}
@@ -185,8 +185,8 @@ func (s *AccountRefillService) advanceLL(ctx context.Context, state *accountRefi
 		if err := validateRefillDelivery(delivery); err != nil {
 			return nil, err
 		}
-		// First download may start the rental clock. Read the resulting fixed
-		// deadline; never derive it from the documented 100-minute estimate.
+		// First download may start the receipt clock. Confirm its fixed lease
+		// or explicit receipt estimate instead of starting a new local timer.
 		confirmed, err := client.Status(ctx, token, j.SupplierID)
 		if err != nil {
 			return nil, err
@@ -198,7 +198,33 @@ func (s *AccountRefillService) advanceLL(ctx context.Context, state *accountRefi
 			return nil, errors.New("LL 交付版本变化，请重新核对")
 		}
 		if expires := confirmed.lease(); expires != nil {
-			j.ExpiresAt, j.SupplierExpiresAt = expires, expires
+			j.SupplierExpiresAt = expires
+		}
+		if source := delivery.Accounts[0].ExpiresAt; source != nil && *source > 0 && *source <= 253402214399 &&
+			(j.SupplierExpiresAt == nil || *source < *j.SupplierExpiresAt) {
+			j.SupplierExpiresAt = source
+		}
+		if j.SupplierExpiresAt != nil {
+			if j.ExpiresAt == nil || *j.SupplierExpiresAt < *j.ExpiresAt {
+				j.ExpiresAt = j.SupplierExpiresAt
+			}
+		} else if estimate := confirmed.receiptEstimate(); estimate != nil {
+			// Freeze the original receipt estimate, never now + validity or a
+			// later generation's timer. It is not a confirmed supplier lease.
+			if j.LLReceiptExpiresAt == nil || *estimate < *j.LLReceiptExpiresAt {
+				j.LLReceiptExpiresAt = estimate
+			}
+			if j.ExpiresAt == nil || *j.LLReceiptExpiresAt < *j.ExpiresAt {
+				j.ExpiresAt = j.LLReceiptExpiresAt
+			}
+		} else {
+			return nil, errRefillMissingLease
+		}
+		if err := persist(); err != nil {
+			return nil, &llRequestReservationError{cause: err}
+		}
+		if refillDeliveryExpired(j.ExpiresAt, time.Now()) {
+			return nil, errRefillDeliveryExpired
 		}
 		return delivery, nil
 	})
@@ -208,7 +234,7 @@ func (s *AccountRefillService) advanceLL(ctx context.Context, state *accountRefi
 			return err
 		}
 		j.Status = "import_failed"
-		j.Error = "LL 交付未完成本地导入，请核对租期、账号格式和本地推送设置"
+		j.Error = llImportFailureMessage(err)
 		if errors.Is(err, errRefillDeliveryExpired) {
 			finishRefillDeliveryExpired(j, time.Now())
 			return persist()
@@ -231,6 +257,22 @@ func (s *AccountRefillService) advanceLL(ctx context.Context, state *accountRefi
 		return err
 	}
 	return persist()
+}
+
+func llImportFailureMessage(err error) string {
+	if errors.Is(err, errRefillMissingLease) {
+		return "LL 未提供有效固定租期或已开始的收货倒计时；保留原单等待核对"
+	}
+	// Only known local validation messages are safe to return; upstream errors
+	// can contain account credentials or arbitrary response bodies.
+	switch err.Error() {
+	case "号商交付不是有效的 SUB2API 账号 JSON", "号商交付缺少接入凭据", "交付缺少接入凭据",
+		"指定截止时间已过期", "LL 交付版本变化，请重新核对", "发现重复导入标记，需要核对",
+		"没有未达绑定上限的有效空闲代理，暂停新增补号", "事务代理分配服务不可用，请稍后重试":
+		return "LL 本地导入失败：" + err.Error()
+	default:
+		return "LL 交付未完成本地导入，请核对账号和本地代理、推送设置；原订单已保留"
+	}
 }
 
 func (s *adminServiceImpl) SyncLLDelivery(ctx context.Context, j AccountRefillJob, d *RefillDelivery) error {

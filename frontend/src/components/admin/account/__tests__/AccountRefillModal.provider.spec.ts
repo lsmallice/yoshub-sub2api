@@ -122,6 +122,23 @@ describe('Manual refill supplier isolation', () => {
     w.unmount()
   })
 
+  it('labels an LL receipt estimate separately from a missing lease', async () => {
+    get.mockResolvedValue({ ...response(), jobs: [true, false].map((estimated, i) => ({
+      id: `ll-lease-${i}`, provider: 'll', status: estimated ? 'imported' : 'import_failed',
+      supplier_id: `order-${i}`, supplier_status: 'completed', ll_receipt_expires_at: estimated ? 1796998315 : null,
+      created_at: new Date().toISOString(), plan: 'll-product'
+    })) })
+    const w = await open('ll')
+    await w.findAll('nav button').find(b => b.text() === zh.progress)!.trigger('click')
+    await flushPromises()
+    const leases = w.findAll('[data-testid="refill-supplier-expiry"]')
+    expect(leases[0].text()).toContain(zh.llEstimated)
+    expect(leases[0].text()).not.toContain(zh.supplierExpiryPending)
+    expect(leases[1].text()).toContain(zh.supplierExpiryPending)
+    expect(manual).not.toHaveBeenCalled()
+    w.unmount()
+  })
+
   it('retains the original LL request when its product disappears', async () => {
     const request: ManualRefillRequest = { request_id: `${Date.now()}:${crypto.randomUUID()}`, provider: 'll', plan: 'old-product', group_id: 2, revision: 447 }
     sessionStorage.setItem(storageKey, JSON.stringify([request]))
