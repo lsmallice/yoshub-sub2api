@@ -65,6 +65,10 @@ func (s *AccountRefillService) buildRefillDeliveryInput(ctx context.Context, j *
 		extra["import_source"] = "558669_api"
 		extra["refill_delivery_version"] = j.DeliveryVersion
 	}
+	if j.Provider == refillProviderLL {
+		extra["import_source"] = "ll_api"
+		extra["refill_delivery_version"] = j.DeliveryVersion
+	}
 	if j.DeliveryConfig.OpenAIResponsesFlattenNamespaces != nil && *j.DeliveryConfig.OpenAIResponsesFlattenNamespaces {
 		extra["openai_responses_flatten_namespaces"] = true
 	}
@@ -90,7 +94,7 @@ func (s *AccountRefillService) buildRefillDeliveryInput(ctx context.Context, j *
 	if j.ExpiresAt != nil {
 		extra[AccountSourceExpiryExtraKey] = *j.ExpiresAt
 	}
-	if j.Provider == "" || j.Provider == refillProvider558669 {
+	if j.Provider == "" || j.Provider == refillProvider558669 || j.Provider == refillProviderLL {
 		// 1208 may send the supplier lease only with the delivered account.
 		if source, ok := extra[AccountSourceExpiryExtraKey].(int64); ok && source > 0 && source <= 253402214399 {
 			j.SupplierExpiresAt = &source

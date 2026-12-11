@@ -61,7 +61,7 @@ func refillAccountPlan(a *Account, jobs []AccountRefillJob) string {
 		return value
 	}
 	// Fendudu product IDs are exact catalog keys, not subscription tier aliases.
-	if value, _ := a.Extra["refill_plan"].(string); a.Extra["import_source"] == "fendudu_api" && validFenduduPlan(value) {
+	if value, _ := a.Extra["refill_plan"].(string); (a.Extra["import_source"] == "fendudu_api" && validFenduduPlan(value)) || (a.Extra["import_source"] == "ll_api" && validLLID(value)) {
 		return value
 	}
 	// Delivery metadata is an exact supplier ID; only credential fallbacks need

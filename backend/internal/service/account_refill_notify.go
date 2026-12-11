@@ -271,7 +271,7 @@ func (s *AccountRefillService) notifyRefillBalance(ctx context.Context, state *a
 // completed imports and delivery delays for both manual and automatic orders. Persist attempts before contacting
 // WeCom, whose API has no idempotency key.
 func (s *AccountRefillService) notifyRefillFailed(ctx context.Context, state *accountRefillState, j *AccountRefillJob, persist func() error) error {
-	muzeRejected := (j.Provider == refillProviderMuze || j.Provider == refillProviderFendudu) && j.SupplierStatus == "rejected" || j.Provider == refillProviderFendudu && j.SupplierStatus == "order_stopped"
+	muzeRejected := (j.Provider == refillProviderMuze || j.Provider == refillProviderFendudu || j.Provider == refillProviderLL) && j.SupplierStatus == "rejected" || j.Provider == refillProviderFendudu && j.SupplierStatus == "order_stopped"
 	if !state.Config.Notifications.RefillStarted || !refillNotificationConfigured(state) ||
 		j.FailedNotificationAt != nil || j.Status != "failed" ||
 		(!muzeRejected && !confirmedFenduduPaymentFailure(*j) && (j.SupplierID == "" || (j.SupplierStatus != "failed" && !(j.Provider == refillProviderMuze && (j.SupplierStatus == "returned" || j.SupplierRefundPhase == "returned"))))) {
@@ -295,6 +295,9 @@ func (s *AccountRefillService) notifyRefillFailed(ctx context.Context, state *ac
 		}
 	}
 	content := fmt.Sprintf("Sub2API 补号失败\n方式：%s\n套餐：%s\n结果：号商已确认失败，本地预算预占已释放\n积分：%g\n投递分组 ID：%v\n号商任务：%s\n后续：%s\n北京时间：%s", mode, j.Plan, j.Price, j.DeliveryGroupIDs, refillSupplierTaskID(*j), next, formatNotificationTime(now))
+	if j.Provider == refillProviderLL {
+		content = fmt.Sprintf("Sub2API LL 补号未受理\n商品：%s\n结果：%s\n人民币：%.2f 元（未扣款）\n后续：%s", j.Plan, j.Error, j.Price, next)
+	}
 	if j.Provider == refillProviderMuze {
 		outcome := "订单失败，次数请以 Muze 记录为准"
 		if muzeRejected {
@@ -334,6 +337,9 @@ func refillNotificationMode(j *AccountRefillJob) string {
 	}
 	if j.Provider == refillProvider558669 {
 		mode = "558669 " + mode
+	}
+	if j.Provider == refillProviderLL {
+		mode = "LL " + mode
 	}
 	return mode
 }
@@ -405,6 +411,9 @@ func (s *AccountRefillService) checkRefillNotificationBalance(ctx context.Contex
 }
 
 func refillNotificationCost(j AccountRefillJob) string {
+	if j.Provider == refillProviderLL {
+		return fmt.Sprintf("人民币：%.2f 元", j.Price)
+	}
 	if j.Provider == refillProviderMuze || j.Provider == refillProviderFendudu {
 		return "预购次数：1"
 	}

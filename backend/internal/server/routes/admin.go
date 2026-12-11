@@ -381,6 +381,8 @@ func registerAccountRoutes(admin *gin.RouterGroup, h *handler.Handlers, stepUpAu
 		accounts.POST("/refill/check", h.Admin.Account.CheckAccountRefill)
 		accounts.POST("/refill/notifications/test", h.Admin.Account.TestAccountRefillNotification)
 		accounts.POST("/refill/manual", h.Admin.Account.ManualAccountRefill)
+		accounts.GET("/refill/ll/products", h.Admin.Account.GetLLRefillCatalog)
+		accounts.PUT("/refill/ll", h.Admin.Account.ConfigureLLRefill)
 		accounts.GET("/refill/fendudu/products", h.Admin.Account.GetFenduduRefillCatalog)
 		accounts.PUT("/refill/fendudu", h.Admin.Account.ConfigureFenduduRefill)
 		accounts.POST("/refill/jobs/:job_id/fendudu-reconcile", h.Admin.Account.ReconcileFenduduRefill)

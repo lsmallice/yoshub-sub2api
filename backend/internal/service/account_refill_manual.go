@@ -34,7 +34,7 @@ func invalidManualRefill(message string) error {
 func validateManualRefillRequest(r ManualAccountRefillRequest, now time.Time) error {
 	parts := strings.Split(r.RequestID, ":")
 	validPlan := validRefillProviderPlan(r.Provider, r.Plan)
-	if (r.Provider != "" && r.Provider != refillProviderMuze && r.Provider != refillProvider558669 && r.Provider != refillProviderFendudu) || len(parts) != 2 || len(parts[0]) != 13 || len(parts[1]) != 36 || r.Revision < 1 || !validPlan {
+	if (r.Provider != "" && r.Provider != refillProviderMuze && r.Provider != refillProvider558669 && r.Provider != refillProviderFendudu && r.Provider != refillProviderLL) || len(parts) != 2 || len(parts[0]) != 13 || len(parts[1]) != 36 || r.Revision < 1 || !validPlan {
 		return invalidManualRefill("手动补号参数无效")
 	}
 	stamp, err := strconv.ParseInt(parts[0], 10, 64)
@@ -52,7 +52,7 @@ func validateManualRefillRequest(r ManualAccountRefillRequest, now time.Time) er
 func trimAccountRefillJobs(jobs []AccountRefillJob, now time.Time) []AccountRefillJob {
 	kept := jobs[:0]
 	for i, j := range jobs {
-		if i < 200 || j.pending() || j.needs558669Sync(now) || j.ReplacementPending || (j.ManualRequestID != "" && j.CreatedAt.After(now.Add(-manualRefillRequestLifetime-time.Hour))) {
+		if i < 200 || j.pending() || j.needs558669Sync(now) || j.needsLLSync(now) || j.ReplacementPending || (j.ManualRequestID != "" && j.CreatedAt.After(now.Add(-manualRefillRequestLifetime-time.Hour))) {
 			kept = append(kept, j)
 		}
 	}
@@ -183,7 +183,7 @@ func (s *AccountRefillService) Manual(ctx context.Context, request ManualAccount
 			job.Reason = "muze" + job.Reason
 			job.ReasonDetail += " muze扣减 1 次预购次数，不折算原号商积分；推号后按本单保存的设置应用。"
 		}
-		stampFenduduJob(&job, &state)
+		stampRefillSupplierJob(&job, &state)
 		state.Jobs = trimAccountRefillJobs(append([]AccountRefillJob{job}, state.Jobs...), now)
 		state.addRefillBudget(job)
 		state.LastSubmitAt = now

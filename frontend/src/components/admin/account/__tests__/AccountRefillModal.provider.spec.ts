@@ -4,8 +4,8 @@ import AccountRefillModal from '../AccountRefillModal.vue'
 import type { FenduduProduct, MuzeProduct, ManualRefillRequest } from '@/api/admin/accountRefill'
 import zh from '@/i18n/locales/zh/accountRefill'
 
-const { get, manual, configure558669, catalog558669, configureFendudu, fenduduProducts, muzeProducts, save } = vi.hoisted(() => ({ get: vi.fn(), manual: vi.fn(), configure558669: vi.fn(), catalog558669: vi.fn(), configureFendudu: vi.fn(), fenduduProducts: vi.fn(), muzeProducts: vi.fn(), save: vi.fn() }))
-vi.mock('@/api/admin/accountRefill', () => ({ accountRefillAPI: { get, manual, configure558669, catalog558669, configureFendudu, fenduduProducts, muzeProducts, save, getImportThreshold: async () => 99 } }))
+const { get, manual, configure558669, catalog558669, configureFendudu, fenduduProducts, muzeProducts, save, configureLL, llProducts } = vi.hoisted(() => ({ get: vi.fn(), manual: vi.fn(), configure558669: vi.fn(), catalog558669: vi.fn(), configureFendudu: vi.fn(), fenduduProducts: vi.fn(), muzeProducts: vi.fn(), save: vi.fn(), configureLL: vi.fn(), llProducts: vi.fn() }))
+vi.mock('@/api/admin/accountRefill', () => ({ accountRefillAPI: { get, manual, configure558669, catalog558669, configureFendudu, fenduduProducts, muzeProducts, save, configureLL, llProducts, getImportThreshold: async () => 99 } }))
 vi.mock('@/api/admin/groups', () => ({ getAllIncludingInactive: async () => [{ id: 2, name: 'First', platform: 'openai', status: 'active' }, { id: 3, name: 'Second', platform: 'openai', status: 'active' }] }))
 vi.mock('@/api/admin', () => ({ adminAPI: { proxies: { testProxy: vi.fn() } } }))
 vi.mock('@/stores/app', () => ({ useAppStore: () => ({ showSuccess: vi.fn(), showError: vi.fn() }) }))
@@ -37,7 +37,7 @@ function response(group = 2) {
 function pending(provider?: 'muze' | '558669', group = 2): ManualRefillRequest {
   return { request_id: `${Date.now()}:${crypto.randomUUID()}`, plan: 'pro20x', revision: 445, group_id: group, ...(provider ? { provider } : {}) }
 }
-async function open(initialTab: 'manual' | 'muze' | 'fendudu' | 'supplier558669') {
+async function open(initialTab: 'manual' | 'muze' | 'fendudu' | 'supplier558669' | 'll') {
   const wrapper = mount(AccountRefillModal, { props: { show: true, initialTab }, global: { stubs: { BaseDialog: { template: '<div><slot/><slot name="footer"/></div>' } } } })
   await flushPromises()
   return wrapper
@@ -79,6 +79,59 @@ describe('Manual refill supplier isolation', () => {
     save.mockImplementation(async config => ({ ...response(config.group_id), config }))
   })
   afterEach(() => { vi.restoreAllMocks(); vi.useRealTimers() })
+
+  it('keeps LL yuan amounts separate, preserves dynamic product IDs and saves cents', async () => {
+    const ll = { token_configured: true, base_url: 'https://market.example.test/api/customer/v1', funding_mode: 'auto', checked_at: new Date().toISOString(), wallet: { available_cents: 12345, shared_credit_available_cents: 5000, purchasing_power_cents: 17345 }, daily_cents: 6500, reserved_cents: 0,
+      products: [{ id: 'p-50x', title: 'LL Pro 50X', price_cents: 6500, stock: 3 }] }
+    const data = { ...response(), ll, config: { ...response().config, ll: { max_unit_price_cents: 10000, daily_max_cents: 50000 } } }
+    get.mockResolvedValue(data); llProducts.mockResolvedValue(ll)
+    const w = await open('ll')
+    expect(w.get('[data-testid="refill-wallet-ll"]').text()).toContain('123.45')
+    expect(w.get('[data-testid="refill-wallet-ll"]').text()).toContain('50.00')
+    expect(w.get('[data-testid="manual-refill-provider"]').text()).toContain('LL')
+    expect(w.get<HTMLSelectElement>('[data-testid="manual-refill-plan"]').element.value).toBe('p-50x')
+    await w.get('[data-testid="manual-refill-submit"]').trigger('click'); await flushPromises()
+    expect(manual).toHaveBeenCalledWith(expect.objectContaining({ provider: 'll', plan: 'p-50x' }))
+    get.mockResolvedValue(data)
+    await w.findAll('nav button').find(b => b.text() === zh.rules)!.trigger('click'); await flushPromises()
+    await vi.advanceTimersByTimeAsync(15000); await flushPromises()
+    await w.get('[data-testid="ll-max-price"]').setValue('70.25')
+    await w.get('[data-testid="ll-daily-budget"]').setValue('300.50')
+    await w.get('[data-testid="refill-primary-provider"]').setValue('ll')
+    await w.get('[data-testid="refill-plan"]').setValue('p-50x')
+    await w.get('form').trigger('submit'); await flushPromises()
+    expect(save.mock.calls.at(-1)![0]).toMatchObject({ primary_provider: 'll', plan: 'p-50x', ll: { max_unit_price_cents: 7025, daily_max_cents: 30050 } })
+    w.unmount()
+  })
+
+  it('keeps LL connection drafts through refresh and never stores a customer secret', async () => {
+    const w = await open('ll')
+    await w.get('[data-testid="ll-base-url"]').setValue('https://market.example.test')
+    await w.get('[data-testid="ll-token"]').setValue('mk_fixture_secret')
+    await w.get('[data-testid="ll-funding"]').setValue('self')
+    await vi.advanceTimersByTimeAsync(15000); await flushPromises()
+    expect(w.get<HTMLInputElement>('[data-testid="ll-base-url"]').element.value).toBe('https://market.example.test')
+    expect(w.get('[data-testid="manual-refill-submit"]').attributes('disabled')).toBeDefined()
+    configureLL.mockResolvedValue({ ...response(), ll: { token_configured: true, base_url: 'https://market.example.test/api/customer/v1', funding_mode: 'self', products: [], wallet: null } })
+    llProducts.mockResolvedValue({ token_configured: true, base_url: 'https://market.example.test/api/customer/v1', funding_mode: 'self', products: [], wallet: null })
+    await w.get('[data-testid="ll-save"]').trigger('click'); await flushPromises()
+    expect(configureLL).toHaveBeenCalledWith(2, 'https://market.example.test', 'mk_fixture_secret', 'self', 447)
+    expect(w.get<HTMLInputElement>('[data-testid="ll-token"]').element.value).toBe('')
+    expect(JSON.stringify(sessionStorage)).not.toContain('mk_fixture_secret')
+    expect(manual).not.toHaveBeenCalled()
+    w.unmount()
+  })
+
+  it('retains the original LL request when its product disappears', async () => {
+    const request: ManualRefillRequest = { request_id: `${Date.now()}:${crypto.randomUUID()}`, provider: 'll', plan: 'old-product', group_id: 2, revision: 447 }
+    sessionStorage.setItem(storageKey, JSON.stringify([request]))
+    const w = await open('ll')
+    expect(w.get<HTMLSelectElement>('[data-testid="manual-refill-plan"]').element.value).toBe('old-product')
+    expect(w.get('[data-testid="manual-refill-force"]').attributes('disabled')).toBeDefined()
+    await w.get('[data-testid="manual-refill-submit"]').trigger('click'); await flushPromises()
+    expect(manual).toHaveBeenCalledWith(request)
+    w.unmount()
+  })
 
   it('saves an independent dynamic backup plan and preserves it through catalog refresh', async () => {
     const catalog = response().muze

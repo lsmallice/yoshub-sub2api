@@ -255,7 +255,14 @@ func maxTime(a, b time.Time) time.Time {
 // Apply only supplier-owned credential fields in the same transaction as the
 // version marker. Existing account settings, proxy, groups and lease stay intact.
 func (s *adminServiceImpl) Sync558669Delivery(ctx context.Context, j AccountRefillJob, d *RefillDelivery) error {
-	if j.Provider != refillProvider558669 || j.Status != "imported" || j.AccountID <= 0 {
+	if j.Provider != refillProvider558669 {
+		return errors.New("558669 账号与原任务不匹配")
+	}
+	return s.syncVersionedRefillDelivery(ctx, j, d, "558669_api")
+}
+
+func (s *adminServiceImpl) syncVersionedRefillDelivery(ctx context.Context, j AccountRefillJob, d *RefillDelivery, source string) error {
+	if j.Status != "imported" || j.AccountID <= 0 {
 		return errors.New("558669 账号尚未导入")
 	}
 	if err := validateRefillDelivery(d); err != nil {
@@ -272,7 +279,7 @@ func (s *adminServiceImpl) Sync558669Delivery(ctx context.Context, j AccountRefi
 		if err != nil {
 			return nil, err
 		}
-		credentials, err := refreshed558669Credentials(a, j, d)
+		credentials, err := refreshedRefillCredentials(a, j, d, source)
 		if err != nil || credentials == nil {
 			return a, err
 		}
@@ -288,7 +295,14 @@ func (s *adminServiceImpl) Sync558669Delivery(ctx context.Context, j AccountRefi
 }
 
 func refreshed558669Credentials(a *Account, j AccountRefillJob, d *RefillDelivery) (map[string]any, error) {
-	if a == nil || !a.IsOpenAIOAuth() || a.IsShadow() || a.Extra["refill_job_id"] != j.ID || a.Extra["refill_supplier_id"] != j.SupplierID || a.Extra["import_source"] != "558669_api" {
+	return refreshedRefillCredentials(a, j, d, "558669_api")
+}
+
+func refreshedRefillCredentials(a *Account, j AccountRefillJob, d *RefillDelivery, source string) (map[string]any, error) {
+	if err := validateRefillDelivery(d); err != nil {
+		return nil, err
+	}
+	if a == nil || !a.IsOpenAIOAuth() || a.IsShadow() || a.Extra["refill_job_id"] != j.ID || a.Extra["refill_supplier_id"] != j.SupplierID || a.Extra["import_source"] != source {
 		return nil, errors.New("558669 账号与原任务不匹配")
 	}
 	incoming := d.Accounts[0].Credentials

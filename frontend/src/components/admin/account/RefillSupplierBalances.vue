@@ -1,5 +1,11 @@
 <template>
-  <section v-if="wallets.length || view.muze?.token_configured || view.fendudu?.token_configured" class="divide-y divide-gray-100 dark:divide-dark-700" :aria-label="t('accountRefill.supplierBalances')" data-testid="refill-supplier-balances">
+  <section v-if="wallets.length || view.ll?.token_configured || view.muze?.token_configured || view.fendudu?.token_configured" class="divide-y divide-gray-100 dark:divide-dark-700" :aria-label="t('accountRefill.supplierBalances')" data-testid="refill-supplier-balances">
+    <div v-if="view.ll?.token_configured" class="grid gap-3 py-3 first:pt-0 lg:grid-cols-[minmax(12rem,1fr)_minmax(0,2fr)]" data-testid="refill-wallet-ll">
+      <div><p class="text-sm font-semibold">LL <span class="ml-1 text-xs font-normal text-gray-500">{{ t('accountRefill.llYuan') }}</span></p><p class="mt-1 text-xs text-gray-500">{{ t('accountRefill.snapshot') }} {{ date(view.ll.checked_at) }}</p></div>
+      <dl class="grid min-w-0 grid-cols-3 gap-3">
+        <div v-for="item in [{ key: 'llSelfBalance', value: view.ll.wallet?.available_cents }, { key: 'llSharedBalance', value: view.ll.wallet?.shared_credit_available_cents }, { key: 'llDailyCost', value: view.ll.daily_cents }]" :key="item.key" class="min-w-0"><dt class="text-xs text-gray-500">{{ t(`accountRefill.${item.key}`) }}</dt><dd class="mt-1 break-all text-base font-semibold tabular-nums">{{ item.value == null ? '—' : (item.value / 100).toFixed(2) }}</dd></div>
+      </dl>
+    </div>
     <div v-for="wallet in wallets" :key="wallet.provider" class="grid gap-3 py-3 first:pt-0 lg:grid-cols-[minmax(12rem,1fr)_minmax(0,2fr)]" :data-testid="`refill-wallet-${wallet.provider}`">
       <div class="min-w-0">
         <p class="text-sm font-semibold text-gray-900 dark:text-white">{{ wallet.provider }} <span class="ml-1 text-xs font-normal text-gray-500">{{ t('accountRefill.points') }}</span></p>
@@ -48,7 +54,7 @@ import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import type { RefillView } from '@/api/admin/accountRefill'
 
-type BalanceView = Pick<RefillView, 'token_configured' | 'wallet' | 'catalog' | 'identity_at' | 'catalog_at' | 'supplier_558669' | 'muze' | 'fendudu'>
+type BalanceView = Pick<RefillView, 'token_configured' | 'wallet' | 'catalog' | 'identity_at' | 'catalog_at' | 'supplier_558669' | 'muze' | 'fendudu' | 'll'>
 const props = defineProps<{ view: BalanceView }>()
 const { t } = useI18n()
 const number = (value: number | null | undefined) => value == null || !Number.isFinite(value) ? '—' : value.toLocaleString(undefined, { maximumFractionDigits: 8 })

@@ -21,7 +21,7 @@ type AccountRefillMuzeFallbackConfig struct {
 func (c *AccountRefillMuzeFallbackConfig) enabled() bool { return c != nil && c.Enabled }
 
 func (c *AccountRefillMuzeFallbackConfig) validate() error {
-	if c != nil && !slices.Contains([]string{"", "1208", refillProviderMuze, refillProvider558669, refillProviderFendudu}, c.Provider) {
+	if c != nil && !slices.Contains([]string{"", "1208", refillProviderMuze, refillProvider558669, refillProviderFendudu, refillProviderLL}, c.Provider) {
 		return errors.New("备用号商无效")
 	}
 	if c != nil && (c.FailureThreshold < 1 || c.FailureThreshold > 100 || c.TimeoutMinutes < 1 || c.TimeoutMinutes > 1440) {
@@ -48,6 +48,7 @@ func refillMuzeFallbackStatus(state *accountRefillState) AccountRefillMuzeFallba
 	failures := refillMuzeFailures(state)
 	count := max(max(len(refillFailuresFor(failures, "")), len(refillFailuresFor(failures, refillProviderMuze))), len(refillFailuresFor(failures, refillProvider558669)))
 	count = max(count, len(refillFailuresFor(failures, refillProviderFendudu)))
+	count = max(count, len(refillFailuresFor(failures, refillProviderLL)))
 	if shortage := state.MuzeFallback.Shortage; shortage != nil && shortage.BackupJobID == "" {
 		count = max(count, shortage.Checks)
 	}
@@ -58,13 +59,16 @@ func refillMuzeFallbackStatus(state *accountRefillState) AccountRefillMuzeFallba
 // rule. Unknown HTTP outcomes are not confirmed failures; their durable order
 // creation time is handled by the independent timeout condition instead.
 func refillPrimaryAutomaticJob(state *accountRefillState, j AccountRefillJob) bool {
-	return (j.Provider == "" || j.Provider == refillProviderMuze || j.Provider == refillProvider558669 || j.activeFendudu()) && !j.isBackup() && j.ManualRequestID == "" && j.DailyBatchID == "" && j.Reason != "手动补号" &&
+	return (j.Provider == "" || j.Provider == refillProviderMuze || j.Provider == refillProvider558669 || j.Provider == refillProviderLL || j.activeFendudu()) && !j.isBackup() && j.ManualRequestID == "" && j.DailyBatchID == "" && j.Reason != "手动补号" &&
 		j.GroupID == state.Config.GroupID && j.Mode == state.Config.Mode && j.RotationGeneration == state.RotationGeneration
 }
 
 func confirmedRefillFailure(j AccountRefillJob) bool {
 	if j.Status != "failed" {
 		return false
+	}
+	if j.Provider == refillProviderLL {
+		return j.SupplierStatus == "rejected" && j.BillingStatus == "not_charged" && j.BudgetReleased
 	}
 	if j.Provider == refillProviderFendudu {
 		return j.activeFendudu() && (j.SupplierStatus == "rejected" || j.SupplierStatus == "order_stopped" || confirmedFenduduPaymentFailure(j))
@@ -115,7 +119,7 @@ func refillMuzeStalled(state *accountRefillState, j AccountRefillJob, now time.T
 	if state.Config.RotationEnabled {
 		return false
 	}
-	return j.Provider != refillProvider558669 && j.SchedulingReleasedAt == nil && state.Config.MuzeFallback != nil && refillPrimaryAutomaticJob(state, j) && j.MuzeFallbackJobID == "" &&
+	return j.Provider != refillProvider558669 && j.Provider != refillProviderLL && j.SchedulingReleasedAt == nil && state.Config.MuzeFallback != nil && refillPrimaryAutomaticJob(state, j) && j.MuzeFallbackJobID == "" &&
 		j.pending() && !j.awaitingStudioReceipt() && j.AccountID == 0 && !j.CreatedAt.IsZero() &&
 		!now.Before(j.CreatedAt.Add(time.Duration(state.Config.MuzeFallback.TimeoutMinutes)*time.Minute))
 }
@@ -162,7 +166,7 @@ func (s *AccountRefillService) runMuzeFallback(ctx context.Context, state *accou
 	failures := refillMuzeFailures(state)
 	var source *AccountRefillJob
 	reason := ""
-	for _, primary := range []string{"", refillProviderMuze, refillProvider558669, refillProviderFendudu} {
+	for _, primary := range []string{"", refillProviderMuze, refillProvider558669, refillProviderFendudu, refillProviderLL} {
 		streak := refillFailuresFor(failures, primary)
 		if len(streak) < c.MuzeFallback.FailureThreshold {
 			continue
@@ -260,7 +264,7 @@ func (s *AccountRefillService) runMuzeFallback(ctx context.Context, state *accou
 		state.IntervalRemaining = max(0, state.IntervalRemaining-1)
 	}
 	state.addRefillBudget(job)
-	stampFenduduJob(&job, state)
+	stampRefillSupplierJob(&job, state)
 	state.Jobs = trimAccountRefillJobs(append([]AccountRefillJob{job}, state.Jobs...), now)
 	state.LastSubmitAt = now
 	state.MuzeFallback.Shortage = nil

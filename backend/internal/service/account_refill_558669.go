@@ -236,6 +236,9 @@ func (state *accountRefillState) canReserveRefill(provider string, price float64
 	if state.Usage[day].Count >= state.Config.DailyMaxCount {
 		return false
 	}
+	if provider == refillProviderLL {
+		return price > 0 && state.LL.Usage[day]+llCents(price) <= state.Config.limitsLL().DailyMaxCents
+	}
 	if provider == refillProvider558669 {
 		return state.Supplier558669.Usage[day].Points+price <= state.Config.limits558669().DailyMaxPoints+1e-8
 	}
@@ -246,7 +249,12 @@ func (state *accountRefillState) addRefillBudget(j AccountRefillJob) {
 	day := j.CreatedAt.In(refillTimezone).Format("2006-01-02")
 	u := state.Usage[day]
 	u.Count++
-	if j.Provider == refillProvider558669 {
+	if j.Provider == refillProviderLL {
+		if state.LL.Usage == nil {
+			state.LL.Usage = map[string]int64{}
+		}
+		state.LL.Usage[day] += llCents(j.Price)
+	} else if j.Provider == refillProvider558669 {
 		if state.Supplier558669.Usage == nil {
 			state.Supplier558669.Usage = map[string]AccountRefillDailyUsage{}
 		}

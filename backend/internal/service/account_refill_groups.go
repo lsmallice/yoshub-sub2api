@@ -41,7 +41,8 @@ func (s *seededRefillGroupStore) seed(ctx context.Context, raw string) (string, 
 	muze := old.Muze
 	fendudu := old.Fendudu
 	supplier558669 := old.Supplier558669
-	if old.EncryptedToken == "" || muze.EncryptedToken == "" || supplier558669.EncryptedToken == "" || fendudu.EncryptedToken == "" {
+	ll := old.LL
+	if old.EncryptedToken == "" || muze.EncryptedToken == "" || supplier558669.EncryptedToken == "" || fendudu.EncryptedToken == "" || ll.EncryptedToken == "" {
 		if stores, ok := s.root.(AccountRefillGroupStore); ok {
 			rows, err := stores.ListRules(ctx)
 			if err != nil {
@@ -71,7 +72,10 @@ func (s *seededRefillGroupStore) seed(ctx context.Context, raw string) (string, 
 				if supplier558669.EncryptedToken == "" && candidate.Supplier558669.EncryptedToken != "" {
 					supplier558669 = candidate.Supplier558669
 				}
-				if old.EncryptedToken != "" && muze.EncryptedToken != "" && supplier558669.EncryptedToken != "" && fendudu.EncryptedToken != "" {
+				if ll.EncryptedToken == "" && candidate.LL.EncryptedToken != "" {
+					ll = candidate.LL
+				}
+				if old.EncryptedToken != "" && muze.EncryptedToken != "" && supplier558669.EncryptedToken != "" && fendudu.EncryptedToken != "" && ll.EncryptedToken != "" {
 					break
 				}
 			}
@@ -95,6 +99,7 @@ func (s *seededRefillGroupStore) seed(ctx context.Context, raw string) (string, 
 	state.Muze = muze
 	state.Fendudu = fenduduRefillState{EncryptedToken: fendudu.EncryptedToken, TokenHash: fendudu.TokenHash, ConnectionID: fendudu.ConnectionID}
 	state.Supplier558669 = refill558669State{EncryptedToken: supplier558669.EncryptedToken, TokenHash: supplier558669.TokenHash}
+	state.LL = llRefillState{BaseURL: ll.BaseURL, EncryptedToken: ll.EncryptedToken, TokenHash: ll.TokenHash, FundingMode: ll.FundingMode}
 	state.Key, state.Wallet, state.Catalog = old.Key, old.Wallet, old.Catalog
 	state.IdentityAt, state.CatalogAt = old.IdentityAt, old.CatalogAt
 	b, err := json.Marshal(state)
@@ -134,7 +139,7 @@ func (s *AccountRefillService) groupService(id int64, store AccountRefillGroupSt
 	child := &AccountRefillService{
 		store:     &seededRefillGroupStore{AccountRefillStore: store.ForGroup(id), root: s.store, groupID: id},
 		encryptor: s.encryptor, accounts: s.accounts, admin: s.admin, groups: s.groups,
-		loads: s.loads, proxies: s.proxies, provider: s.provider, provider558669: s.provider558669, muze: s.muze, fendudu: s.fendudu, notifier: s.notifier,
+		loads: s.loads, proxies: s.proxies, provider: s.provider, provider558669: s.provider558669, muze: s.muze, fendudu: s.fendudu, ll: s.ll, notifier: s.notifier,
 		ruleRoot: s, ruleGroupID: id,
 	}
 	s.ruleServices[id] = child

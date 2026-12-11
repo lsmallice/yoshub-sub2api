@@ -37,6 +37,7 @@ type AccountRefillRotationStep struct {
 }
 
 type AccountRefillConfig struct {
+	LL                        *LLRefillLimits                        `json:"ll,omitempty"`
 	EmergencyConcurrency      *RefillEmergencyConfig                 `json:"emergency_concurrency,omitempty"`
 	Supplier558669            *Refill558669Limits                    `json:"supplier_558669,omitempty"`
 	PrimaryProvider           string                                 `json:"primary_provider,omitempty"`
@@ -121,7 +122,7 @@ func (c AccountRefillConfig) Validate() error {
 	if v := c.EmergencyConcurrency; v != nil && (v.Limit < 0 || v.Limit > 10000 || v.Enabled && v.Limit < 1) {
 		return errors.New("应急并发须为 1–10000 的整数")
 	}
-	if c.PrimaryProvider != "" && c.PrimaryProvider != "1208" && c.PrimaryProvider != refillProviderMuze && c.PrimaryProvider != refillProvider558669 && c.PrimaryProvider != refillProviderFendudu {
+	if c.PrimaryProvider != "" && c.PrimaryProvider != "1208" && c.PrimaryProvider != refillProviderMuze && c.PrimaryProvider != refillProvider558669 && c.PrimaryProvider != refillProviderFendudu && c.PrimaryProvider != refillProviderLL {
 		return errors.New("无效的主号商")
 	}
 	if err := c.MuzeFallback.validate(); err != nil {
@@ -131,6 +132,9 @@ func (c AccountRefillConfig) Validate() error {
 		return err
 	}
 	if err := c.validate558669(); err != nil {
+		return err
+	}
+	if err := c.validateLL(); err != nil {
 		return err
 	}
 	if err := validateRefillDailySchedules(c); err != nil {
@@ -254,6 +258,7 @@ func (c AccountRefillConfig) importConcurrencyForQuote(quote RefillQuote) int {
 }
 
 type AccountRefillJob struct {
+	LLOrder                *llOrderPayload             `json:"ll_order,omitempty"`
 	EntitlementStatus      string                      `json:"entitlement_status,omitempty"`
 	DeliveryVersion        int64                       `json:"delivery_version,omitempty"`
 	AppliedDeliveryVersion int64                       `json:"applied_delivery_version,omitempty"`
@@ -370,6 +375,7 @@ type AccountRefillEvaluation struct {
 }
 
 type accountRefillState struct {
+	LL                    llRefillState                               `json:"ll"`
 	Emergency             *refillEmergencyState                       `json:"emergency,omitempty"`
 	EmergencyGeneration   int64                                       `json:"emergency_generation,omitempty"`
 	Supplier558669        refill558669State                           `json:"supplier_558669,omitempty"`

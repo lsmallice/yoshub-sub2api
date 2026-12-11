@@ -259,7 +259,8 @@ func (s *AccountRefillService) runRefillDailyScheduleEntry(ctx context.Context, 
 		return blocked(err.Error())
 	}
 	routes := make([]refillRoute, schedule.Quantity)
-	var walletSlots, muzeSlots, supplier558669Slots, fenduduSlots []int
+	var walletSlots, muzeSlots, supplier558669Slots, fenduduSlots, llSlots []int
+	var llPlans []string
 	var fenduduPlans []string
 	var muzePlans []string
 	for i := range routes {
@@ -271,7 +272,10 @@ func (s *AccountRefillService) runRefillDailyScheduleEntry(ctx context.Context, 
 			return blocked(refillProviderName(route.provider) + " 正在退避")
 		}
 		routes[i] = route
-		if route.provider == refillProviderMuze {
+		if route.provider == refillProviderLL {
+			llSlots = append(llSlots, i)
+			llPlans = append(llPlans, route.plan)
+		} else if route.provider == refillProviderMuze {
 			muzeSlots = append(muzeSlots, i)
 			muzePlans = append(muzePlans, route.plan)
 		} else if route.provider == refillProviderFendudu {
@@ -287,6 +291,15 @@ func (s *AccountRefillService) runRefillDailyScheduleEntry(ctx context.Context, 
 	var connectionID string
 	var total float64
 	var total558669 float64
+	if len(llSlots) > 0 {
+		batch, err := s.llPurchaseQuote(ctx, state, llPlans, persist)
+		if err != nil {
+			return blocked(err.Error())
+		}
+		for j, i := range llSlots {
+			quotes[i] = batch[j]
+		}
+	}
 	if len(supplier558669Slots) > 0 {
 		if err := s.refresh558669(ctx, state, persist); err != nil {
 			return blocked(err.Error())
@@ -406,7 +419,7 @@ func (s *AccountRefillService) runRefillDailyScheduleEntry(ctx context.Context, 
 			ExpiryGraceMinutes: &grace, GroupID: c.GroupID, Concurrency: c.importConcurrencyForQuote(quote),
 			DeliveryGroupIDs: slices.Clone(c.DeliveryGroupIDs), DeliveryConfig: c.Delivery,
 			CreatedAt: now, UpdatedAt: now, NextAttemptAt: now})
-		stampFenduduJob(&jobs[len(jobs)-1], state)
+		stampRefillSupplierJob(&jobs[len(jobs)-1], state)
 		if schedule.Plan == "" {
 			advanceRefillRotation(state)
 		}

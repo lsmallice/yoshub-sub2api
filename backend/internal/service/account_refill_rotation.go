@@ -10,8 +10,8 @@ func validateRefillRotation(c AccountRefillConfig) error {
 		return errors.New("轮转补号须设置 1–20 个步骤")
 	}
 	for _, step := range c.Rotation {
-		if !slices.Contains([]string{"", "1208", refillProviderMuze, refillProvider558669, refillProviderFendudu}, step.Provider) {
-			return errors.New("轮转步骤的号商须为 1208、Muze、558669、粉嘟嘟或跟随分组主号商")
+		if !slices.Contains([]string{"", "1208", refillProviderMuze, refillProvider558669, refillProviderFendudu, refillProviderLL}, step.Provider) {
+			return errors.New("轮转步骤的号商无效")
 		}
 		provider := step.Provider
 		if provider == "" {
@@ -50,7 +50,7 @@ func refillNextRoute(c AccountRefillConfig, cursor int) refillRoute {
 			switch step.Provider {
 			case "1208":
 				return refillRoute{"", step.Plan}
-			case refillProviderMuze, refillProvider558669, refillProviderFendudu:
+			case refillProviderMuze, refillProvider558669, refillProviderFendudu, refillProviderLL:
 				return refillRoute{step.Provider, step.Plan}
 			default:
 				return refillRoute{primary, step.Plan}

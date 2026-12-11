@@ -57,6 +57,7 @@ type AccountRefillService struct {
 	proxies        accountRefillProxies
 	provider       RefillProvider
 	provider558669 RefillProvider
+	ll             llProvider
 	fendudu        fenduduProvider
 	muze           muzeProvider
 	stop           chan struct{}
@@ -135,6 +136,7 @@ func (s *AccountRefillService) Stop() {
 }
 
 type AccountRefillView struct {
+	LL                        LLRefillView                                `json:"ll"`
 	EmergencySince            *time.Time                                  `json:"emergency_since"`
 	Supplier558669            Refill558669View                            `json:"supplier_558669"`
 	MuzeFallbackStatus        AccountRefillMuzeFallbackStatus             `json:"muze_fallback_status"`
@@ -195,7 +197,7 @@ func (s *AccountRefillService) View(ctx context.Context) (*AccountRefillView, er
 	day := time.Now().In(refillTimezone).Format("2006-01-02")
 	daily := state.Usage[day]
 	for _, j := range state.Jobs {
-		if j.Provider != refillProvider558669 && j.CreatedAt.In(refillTimezone).Format("2006-01-02") == day && j.pending() && j.SupplierStatus != "succeeded" {
+		if j.Provider != refillProvider558669 && j.Provider != refillProviderLL && j.CreatedAt.In(refillTimezone).Format("2006-01-02") == day && j.pending() && j.SupplierStatus != "succeeded" {
 			daily.ReservedPoints += j.Price
 		}
 	}
@@ -215,7 +217,7 @@ func (s *AccountRefillService) View(ctx context.Context) (*AccountRefillView, er
 		Catalog: state.Catalog, CatalogAt: state.CatalogAt, IdentityAt: state.IdentityAt, Jobs: refillJobsForDisplay(state.Jobs), Evaluation: state.Evaluation,
 		Daily: daily, NextCheckAt: state.NextCheckAt, NextIntervalAt: state.NextIntervalAt, Message: state.Message, ImportExpiryOffsetMinutes: state.Config.ImportExpiryGraceMinutes,
 		Rules: rules, RotationCursor: state.RotationCursor, NextPlan: nextRefillPurchasePlan(&state), NextProvider: refillPublicProvider(nextRefillPurchaseRoute(&state).provider), WorkdayCalendar: state.WorkdayCalendar.view(),
-		MuzeFallbackStatus: refillMuzeFallbackStatus(&state), Supplier558669: state.view558669(),
+		MuzeFallbackStatus: refillMuzeFallbackStatus(&state), Supplier558669: state.view558669(), LL: state.viewLL(),
 		CapacityObservation: s.capacityObservation(state.Config, state.Revision, time.Now()),
 		ForecastObservation: s.forecastObservation(state.Config, state.Revision, state.Evaluation, time.Now())}, nil
 }
@@ -297,6 +299,9 @@ func (s *AccountRefillService) ConfigureWithNotificationSecrets(ctx context.Cont
 		}
 		if c.PrimaryProvider == "" {
 			c.PrimaryProvider = state.Config.PrimaryProvider
+		}
+		if c.LL == nil {
+			c.LL = state.Config.LL
 		}
 		if c.DailySchedules == nil && state.Config.DailySchedules != nil {
 			// A stale client cannot silently erase a multi-task schedule.
@@ -425,6 +430,9 @@ func (s *AccountRefillService) ConfigureWithNotificationSecrets(ctx context.Cont
 		}
 		if c.needsAutomaticProvider(refillProviderFendudu) && state.Fendudu.EncryptedToken == "" {
 			return errors.New("请先配置粉嘟嘟对接码")
+		}
+		if c.needsAutomaticProvider(refillProviderLL) && state.LL.EncryptedToken == "" {
+			return errors.New("请先配置 LL 商城地址与客户密钥")
 		}
 		if c.needsAutomaticProvider(refillProviderMuze) && state.Muze.EncryptedToken == "" {
 			return errors.New("请先配置 Muze API Key")
@@ -634,6 +642,18 @@ func (s *AccountRefillService) run(ctx context.Context, preview bool) error {
 			// and supplier review. Reserve the entire batch atomically first.
 			if reserved, err := s.runRefillDailySchedule(ctx, &state, now, persist); err != nil || reserved {
 				return err
+			}
+		}
+		if state.LL.EncryptedToken != "" && !now.Before(state.LL.RetryAt) {
+			if !now.Before(state.LL.CatalogRetryAt) && (preview || state.LL.CheckedAt == nil || now.Sub(*state.LL.CheckedAt) >= 5*time.Minute) {
+				if err := s.refreshLL(ctx, &state, persist); err != nil && !IsManualRefillValidationError(err) {
+					return err
+				}
+			}
+			if !preview {
+				if err := s.advanceLLJobs(ctx, &state, time.Now(), persist); err != nil {
+					return err
+				}
 			}
 		}
 		if err := s.refreshFenduduProducts(ctx, &state, now, preview, persist); err != nil {
@@ -913,7 +933,7 @@ func (s *AccountRefillService) run(ctx context.Context, preview bool) error {
 		if !timeoutRetry {
 			claimRefillExpiryDemand(&state, &job, replacement)
 		}
-		stampFenduduJob(&job, &state)
+		stampRefillSupplierJob(&job, &state)
 		state.Jobs = append([]AccountRefillJob{job}, state.Jobs...)
 		state.Jobs = trimAccountRefillJobs(state.Jobs, now)
 		state.addRefillBudget(job)
@@ -1124,6 +1144,12 @@ func refillTemplate(template, name, email, id, plan string, push, expires time.T
 		"{push_time}", push.In(refillTimezone).Format("2006-01-02 15:04:05"), "{expire_time}", expires.In(refillTimezone).Format("2006-01-02 15:04:05")).Replace(template)
 }
 func (s *AccountRefillService) importDelivery(ctx context.Context, token string, j *AccountRefillJob) error {
+	return s.importDeliveryUsing(ctx, j, func() (*RefillDelivery, error) {
+		return s.providerClient(j.Provider).Delivery(ctx, token, j.SupplierID)
+	})
+}
+
+func (s *AccountRefillService) importDeliveryUsing(ctx context.Context, j *AccountRefillJob, load func() (*RefillDelivery, error)) error {
 	// Recover after a crash between CreateAccount and persisting the job result.
 	existing, err := s.accounts.FindByExtraField(ctx, "refill_job_id", j.ID)
 	if err != nil {
@@ -1141,7 +1167,7 @@ func (s *AccountRefillService) importDelivery(ctx context.Context, token string,
 		if refillDeliveryExpired(j.ExpiresAt, time.Now()) {
 			return errRefillDeliveryExpired
 		}
-		delivery, err := s.providerClient(j.Provider).Delivery(ctx, token, j.SupplierID)
+		delivery, err := load()
 		if err != nil {
 			return err
 		}
@@ -1174,7 +1200,7 @@ func (s *AccountRefillService) importDelivery(ctx context.Context, token string,
 			return err
 		}
 	}
-	if j.Provider == refillProvider558669 {
+	if j.Provider == refillProvider558669 || j.Provider == refillProviderLL {
 		j.AppliedDeliveryVersion = refill558669Version(account.Extra)
 	}
 	return s.finishRefillImport(ctx, account.ID, j)
@@ -1292,6 +1318,9 @@ func (s *AccountRefillService) DismissRejected(ctx context.Context, id string) e
 			j.Error = "管理员确认号商未受理，已释放本地预算预占"
 			if j.Provider == refillProvider558669 {
 				state.release558669Budget(j)
+			}
+			if j.Provider == refillProviderLL {
+				state.releaseLLBudget(j)
 			}
 			if !j.BudgetReleased {
 				day := j.CreatedAt.In(refillTimezone).Format("2006-01-02")

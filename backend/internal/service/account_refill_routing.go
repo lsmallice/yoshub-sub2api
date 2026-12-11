@@ -14,6 +14,9 @@ const retiredRefillProvider = "fendudu"
 
 // The empty job provider is the on-disk identifier for 1208, including old orders.
 func (c AccountRefillConfig) automaticProvider() string {
+	if c.PrimaryProvider == refillProviderLL {
+		return refillProviderLL
+	}
 	if c.PrimaryProvider == refillProviderFendudu {
 		return refillProviderFendudu
 	}
@@ -32,6 +35,9 @@ func otherRefillProvider(primary string) string {
 	return refillProviderMuze
 }
 func refillPublicProvider(provider string) string {
+	if provider == refillProviderLL {
+		return provider
+	}
 	if provider == refillProviderFendudu {
 		return provider
 	}
@@ -44,6 +50,9 @@ func refillPublicProvider(provider string) string {
 	return "1208"
 }
 func refillProviderName(provider string) string {
+	if provider == refillProviderLL {
+		return "LL"
+	}
 	if provider == refillProviderFendudu {
 		return "粉嘟嘟"
 	}
@@ -56,6 +65,9 @@ func refillProviderName(provider string) string {
 	return "1208"
 }
 func (state *accountRefillState) providerBackoff(provider string) time.Time {
+	if provider == refillProviderLL {
+		return state.LL.RetryAt
+	}
 	if provider == refillProviderFendudu {
 		return state.Fendudu.RetryAt
 	}
@@ -110,6 +122,13 @@ func (s *AccountRefillService) routedQuote(ctx context.Context, state *accountRe
 	if time.Now().Before(state.providerBackoff(provider)) {
 		return nil, "", invalidManualRefill(refillProviderName(provider) + " 正在退避")
 	}
+	if provider == refillProviderLL {
+		quotes, err := s.llPurchaseQuote(ctx, state, []string{plan}, persist)
+		if err != nil {
+			return nil, "", err
+		}
+		return &quotes[0], "", nil
+	}
 	if provider == refillProviderFendudu {
 		q, err := s.fenduduManualQuote(ctx, state, plan, persist)
 		return q, state.Fendudu.ConnectionID, err
@@ -126,6 +145,9 @@ func (s *AccountRefillService) routedQuote(ctx context.Context, state *accountRe
 }
 
 func (s *AccountRefillService) submitRefillReservation(ctx context.Context, state *accountRefillState, j *AccountRefillJob, token string, persist func() error) error {
+	if j.Provider == refillProviderLL {
+		return s.advanceLL(ctx, state, j, persist)
+	}
 	if j.Provider == refillProviderFendudu {
 		return s.advanceFenduduJob(ctx, state, j, time.Now(), persist)
 	}
@@ -164,6 +186,9 @@ type refillSupplyShortage struct {
 }
 
 func (s *AccountRefillService) automaticPrimaryQuote(ctx context.Context, state *accountRefillState, primary, plan string, persist func() error) (*RefillQuote, string, error) {
+	if primary == refillProviderLL {
+		return s.routedQuote(ctx, state, primary, plan, persist)
+	}
 	if primary == refillProviderFendudu {
 		return s.routedQuote(ctx, state, primary, plan, persist)
 	}
@@ -312,7 +337,7 @@ func validateRefillFallbackConnections(c AccountRefillConfig, state *accountRefi
 	}
 	for _, p := range providers {
 		for _, selected := range []string{p, c.backupProvider(p)} {
-			configured := selected == refillProviderFendudu && state.Fendudu.EncryptedToken != "" || selected == refillProviderMuze && state.Muze.EncryptedToken != "" || selected == refillProvider558669 && state.Supplier558669.EncryptedToken != "" || selected == "" && state.EncryptedToken != ""
+			configured := selected == refillProviderLL && state.LL.EncryptedToken != "" || selected == refillProviderFendudu && state.Fendudu.EncryptedToken != "" || selected == refillProviderMuze && state.Muze.EncryptedToken != "" || selected == refillProvider558669 && state.Supplier558669.EncryptedToken != "" || selected == "" && state.EncryptedToken != ""
 			if !configured {
 				if selected == refillProviderFendudu {
 					return errors.New("请先保存粉嘟嘟连接设置")
